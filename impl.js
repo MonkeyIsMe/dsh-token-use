@@ -1,3 +1,7 @@
+import { readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 /**
  * Host half of the token-usage bundle.
  *
@@ -68,7 +72,7 @@ function positive(value) {
 }
 
 function emptyBucket() {
-  return { input: 0, output: 0, cache: 0, total: 0, calls: 0 };
+  return { input: 0, output: 0, cache: 0, total: 0, calls: 0, peak: 0, offPeak: 0 };
 }
 
 /** Per-model rows of one model Map, sorted by total, for the Client payload. */
@@ -105,11 +109,96 @@ function modelOf(event) {
       if (model !== '') return model;
     }
   }
-  return 'unknown';
+  // compaction/summary rides the model on data.model directly.
+  const direct = data !== null && typeof data === 'object' && typeof data.model === 'string' && data.model !== '' ? data.model : '';
+  return direct !== '' ? direct : 'unknown';
 }
 
 function describe(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+// ── Cost (CNY) ─────────────────────────────────────────────────────────────
+// Rates: the user's dsh-claude-style local price table (per 1M tokens, CNY;
+// peak = 2x off-peak already baked into the rates). Models missing from the
+// table cost ¥0. Peak/off-peak hours come from the dsh-claude-style peak-rate
+// catalog cache (DeepSeek schedule: Mon-Fri UTC windows; weekends and CN
+// public holidays are off-peak). Defaults mirror that schedule if the cache
+// is absent.
+const PRICES_LOCAL_FILE = join(homedir(), '.dsh', 'dsh-claude-style', 'prices.local.json');
+const PEAKRATE_CACHE_FILE = join(homedir(), '.dsh', 'cache', 'dsh-claude-style', 'peakrate.json');
+
+let priceDoc = null;
+let priceMtime = 0;
+function loadPrices() {
+  try {
+    const stamp = statSync(PRICES_LOCAL_FILE);
+    if (priceDoc === null || stamp.mtimeMs !== priceMtime) {
+      priceMtime = stamp.mtimeMs;
+      const raw = JSON.parse(readFileSync(PRICES_LOCAL_FILE, 'utf8'));
+      priceDoc = raw !== null && typeof raw === 'object' && raw.models !== null && typeof raw.models === 'object' ? raw : null;
+    }
+  } catch {
+    priceDoc = null;
+    priceMtime = 0;
+  }
+}
+/** CNY rate tiers (offPeak/peak) of a model, or null when unpriced. */
+function rateFor(model) {
+  if (priceDoc === null) return null;
+  const name = String(model).toLowerCase();
+  const entry = priceDoc.models[name === 'deepseek-flash' ? 'deepseek' : name];
+  const cny = entry !== null && typeof entry === 'object' ? entry.CNY : null;
+  return cny !== null && typeof cny === 'object' && cny.offPeak !== null && typeof cny.offPeak === 'object' && cny.peak !== null && typeof cny.peak === 'object' ? cny : null;
+}
+let peakSchedule = { days: [1, 2, 3, 4, 5], windows: [[60, 240], [360, 600]], holidays: new Set() };
+function loadPeakSchedule() {
+  try {
+    const raw = JSON.parse(readFileSync(PEAKRATE_CACHE_FILE, 'utf8'));
+    const profile = (raw !== null && raw.document !== null && Array.isArray(raw.document.profiles) ? raw.document.profiles : []).find((entry) => entry !== null && entry.id === 'deepseek-v4');
+    const schedule = profile !== null && profile !== void 0 ? profile.schedule : null;
+    if (schedule !== null && typeof schedule === 'object' && schedule.timeZone === 'UTC') {
+      peakSchedule = {
+        days: Array.isArray(schedule.peakDays) ? schedule.peakDays : [1, 2, 3, 4, 5],
+        windows: (Array.isArray(schedule.peakWindows) ? schedule.peakWindows : [])
+          .map((win) => [
+            Number(String(win.start).slice(0, 2)) * 60 + Number(String(win.start).slice(3, 5)),
+            Number(String(win.end).slice(0, 2)) * 60 + Number(String(win.end).slice(3, 5))
+          ])
+          .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a),
+        holidays: new Set(Array.isArray(schedule.publicHolidayDates) ? schedule.publicHolidayDates : [])
+      };
+    }
+  } catch {
+    // keep the default schedule
+  }
+}
+function isPeak(time) {
+  const date = new Date(time);
+  if (!peakSchedule.days.includes(date.getUTCDay())) return false;
+  const ymd = date.getUTCFullYear() + '-' + pad2(date.getUTCMonth() + 1) + '-' + pad2(date.getUTCDate());
+  if (peakSchedule.holidays.has(ymd)) return false;
+  const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
+  return peakSchedule.windows.some(([start, end]) => minutes >= start && minutes < end);
+}
+/** CNY cost of one event under the given peak flag. */
+function costOf(model, input, output, cache, peak) {
+  const rate = rateFor(model);
+  if (rate === null) return { input: 0, output: 0, cache: 0, total: 0 };
+  const tier = peak ? rate.peak : rate.offPeak;
+  const inputCost = (input / 1e6) * tier.cacheMiss;
+  const cacheCost = (cache / 1e6) * tier.cacheHit;
+  const outputCost = (output / 1e6) * tier.output;
+  return { input: inputCost, output: outputCost, cache: cacheCost, total: inputCost + cacheCost + outputCost };
+}
+/** Add one event's CNY cost (and the call count) to a cost ledger bucket. */
+function addCost(bucket, cost, peak) {
+  bucket.input += cost.input;
+  bucket.output += cost.output;
+  bucket.cache += cost.cache;
+  bucket.total += cost.total;
+  bucket.calls += 1;
+  bucket[peak ? 'peak' : 'offPeak'] += cost.total;
 }
 
 export function apply(ctx) {
@@ -129,6 +218,14 @@ export function apply(ctx) {
   for (let hour = 0; hour < 24; hour += 1) allSlots.push(makeBucket());
   /** Earliest folded event time, so the overview can say "since" when. */
   let firstTime = Infinity;
+  /** Cost (CNY) ledgers: same shapes as the token ledgers, filled by fold(). */
+  const totalsC = new Map();
+  const allModelsC = new Map();
+  const allDaysC = new Map();
+  const allSlotsC = [];
+  for (let hour = 0; hour < 24; hour += 1) allSlotsC.push(makeBucket());
+  loadPrices();
+  loadPeakSchedule();
 
   let reading = false;
   let lastRefresh = 0;
@@ -145,7 +242,8 @@ export function apply(ctx) {
 
   /** Add one event's usage to its session's bucket, keeping only `start` onwards. */
   function fold(sessionId, event) {
-    if (event === null || typeof event !== 'object' || event.type !== 'assistant/message') return;
+    // compaction/summary is a billed side-call that carries its own model + usage; fold it like a message.
+    if (event === null || typeof event !== 'object' || (event.type !== 'assistant/message' && event.type !== 'compaction/summary')) return;
     const data = event.data;
     const usage = data !== null && typeof data === 'object' ? data.usage : void 0;
     if (usage === null || typeof usage !== 'object') return;
@@ -169,14 +267,29 @@ export function apply(ctx) {
     bucket.total += total;
     bucket.calls += 1;
     const model = modelOf(event);
+    const peak = isPeak(time);
+    const cost = costOf(model, input, output, cache, peak);
     const modelBucket = bucket.models.get(model) ?? emptyBucket();
     modelBucket.input += input;
     modelBucket.output += output;
     modelBucket.cache += cache;
     modelBucket.total += total;
     modelBucket.calls += 1;
+    // Peak/off-peak token counts for the peak-source pies (token mode).
+    if (peak) { bucket.peak += total; modelBucket.peak += total; } else { bucket.offPeak += total; modelBucket.offPeak += total; }
     bucket.models.set(model, modelBucket);
     buckets.set(key, bucket);
+    let bucketsC = totalsC.get(sessionId);
+    if (bucketsC === void 0) {
+      bucketsC = new Map();
+      totalsC.set(sessionId, bucketsC);
+    }
+    const bucketC = bucketsC.get(key) ?? makeBucket();
+    addCost(bucketC, cost, peak);
+    const modelBucketC = bucketC.models.get(model) ?? emptyBucket();
+    addCost(modelBucketC, cost, peak);
+    bucketC.models.set(model, modelBucketC);
+    bucketsC.set(key, bucketC);
     // All-time ledger: folded exactly once per event, like the hour buckets.
     const allBucket = allModels.get(model) ?? emptyBucket();
     allBucket.input += input;
@@ -184,7 +297,11 @@ export function apply(ctx) {
     allBucket.cache += cache;
     allBucket.total += total;
     allBucket.calls += 1;
+    if (peak) allBucket.peak += total; else allBucket.offPeak += total;
     allModels.set(model, allBucket);
+    const allBucketC = allModelsC.get(model) ?? emptyBucket();
+    addCost(allBucketC, cost, peak);
+    allModelsC.set(model, allBucketC);
     // All-time per-day ledger for the single-day max/min stat cards.
     const allDayKey = dayKey(time);
     const allDay = allDays.get(allDayKey) ?? emptyBucket();
@@ -194,6 +311,9 @@ export function apply(ctx) {
     allDay.total += total;
     allDay.calls += 1;
     allDays.set(allDayKey, allDay);
+    const allDayC = allDaysC.get(allDayKey) ?? emptyBucket();
+    addCost(allDayC, cost, peak);
+    allDaysC.set(allDayKey, allDayC);
     // All-time per-hour-of-day ledger for the by-slot overview card.
     const hod = allSlots[new Date(time).getHours()];
     hod.input += input;
@@ -208,6 +328,11 @@ export function apply(ctx) {
     hodModel.total += total;
     hodModel.calls += 1;
     hod.models.set(model, hodModel);
+    const hodC = allSlotsC[new Date(time).getHours()];
+    addCost(hodC, cost, peak);
+    const hodModelC = hodC.models.get(model) ?? emptyBucket();
+    addCost(hodModelC, cost, peak);
+    hodC.models.set(model, hodModelC);
     if (time < firstTime) firstTime = time;
     if (buckets.size > MAX_BUCKETS_PER_SESSION) {
       const start = startOfDay(time);
@@ -216,6 +341,14 @@ export function apply(ctx) {
         if (!Number.isFinite(hour) || hour < start - DAY_MS) buckets.delete(existing);
       }
       while (buckets.size > MAX_BUCKETS_PER_SESSION) buckets.delete(buckets.keys().next().value);
+    }
+    if (bucketsC.size > MAX_BUCKETS_PER_SESSION) {
+      const start = startOfDay(time);
+      for (const existing of [...bucketsC.keys()]) {
+        const hour = Date.parse(`${existing}:00:00`);
+        if (!Number.isFinite(hour) || hour < start - DAY_MS) bucketsC.delete(existing);
+      }
+      while (bucketsC.size > MAX_BUCKETS_PER_SESSION) bucketsC.delete(bucketsC.keys().next().value);
     }
   }
 
@@ -296,6 +429,7 @@ export function apply(ctx) {
   }
 
   async function collect() {
+    loadPrices();
     // List the corpus first: the queue only holds what has already been discovered,
     // so a session picked up from the live feed must not starve the backlog.
     if (!reading && Date.now() - lastRefresh >= REFRESH_INTERVAL_MS) await refresh();
@@ -304,7 +438,7 @@ export function apply(ctx) {
   }
 
   /** Build the Client payload: seven day rows and today's twenty-four hour rows. */
-  function aggregate() {
+  function aggregate(state) {
     const { days } = window();
     const start = Date.parse(`${days[0]}T00:00:00`);
     const dayTotals = new Map(days.map((key) => [key, emptyBucket()]));
@@ -318,7 +452,7 @@ export function apply(ctx) {
     /** hour-of-day -> model -> counts, today only. */
     const hourModels = [];
     for (let hour = 0; hour < 24; hour += 1) hourModels.push(new Map());
-    for (const buckets of totals.values()) {
+    for (const buckets of state.totals.values()) {
       if (buckets.size > 0) sessions += 1;
       for (const [key, bucket] of buckets) {
         const day = key.slice(0, 10);
@@ -329,6 +463,8 @@ export function apply(ctx) {
           rolled.cache += bucket.cache;
           rolled.total += bucket.total;
           rolled.calls += bucket.calls;
+          rolled.peak += bucket.peak;
+          rolled.offPeak += bucket.offPeak;
         }
         const slotIndex = Number(key.slice(11, 13));
         const isToday = day === todayKey && hours[slotIndex] !== void 0;
@@ -342,6 +478,8 @@ export function apply(ctx) {
             modelTotal.cache += modelBucket.cache;
             modelTotal.total += modelBucket.total;
             modelTotal.calls += modelBucket.calls;
+            modelTotal.peak += modelBucket.peak;
+            modelTotal.offPeak += modelBucket.offPeak;
             modelTotals.set(model, modelTotal);
             let rolledModels = dayModels.get(day);
             if (rolledModels === void 0) {
@@ -354,6 +492,8 @@ export function apply(ctx) {
             dayModel.cache += modelBucket.cache;
             dayModel.total += modelBucket.total;
             dayModel.calls += modelBucket.calls;
+            dayModel.peak += modelBucket.peak;
+            dayModel.offPeak += modelBucket.offPeak;
             rolledModels.set(model, dayModel);
             if (isToday) {
               const hourModel = hourModels[slotIndex].get(model) ?? emptyBucket();
@@ -383,6 +523,8 @@ export function apply(ctx) {
       week.cache += bucket.cache;
       week.total += bucket.total;
       week.calls += bucket.calls;
+      week.peak += bucket.peak;
+      week.offPeak += bucket.offPeak;
       const time = Date.parse(`${key}T00:00:00`);
       return { key, dow: new Date(time).getDay(), ...bucket, models: sortedModels(dayModels.get(key) ?? new Map()) };
     });
@@ -391,30 +533,32 @@ export function apply(ctx) {
       .map(([model, counts]) => ({ model, ...counts }))
       .sort((left, right) => right.total - left.total);
     const allTime = emptyBucket();
-    for (const counts of allModels.values()) {
+    for (const counts of state.allModels.values()) {
       allTime.input += counts.input;
       allTime.output += counts.output;
       allTime.cache += counts.cache;
       allTime.total += counts.total;
       allTime.calls += counts.calls;
+      allTime.peak += counts.peak;
+      allTime.offPeak += counts.offPeak;
     }
-    const allTimeByModel = [...allModels.entries()]
+    const allTimeByModel = [...state.allModels.entries()]
       .map(([model, counts]) => ({ model, ...counts }))
       .sort((left, right) => right.total - left.total);
-    const allTimeDays = [...allDays.entries()]
+    const allTimeDays = [...state.allDays.entries()]
       .map(([key, counts]) => ({ key, dow: new Date(`${key}T00:00:00`).getDay(), ...counts }))
       .sort((left, right) => (left.key < right.key ? -1 : 1));
     return {
       days: rows,
       allTimeDays,
       hours: hours.map((slot, index) => ({ ...slot, models: sortedModels(hourModels[index]) })),
-      hourOfDayAll: allSlots.map((slot, index) => ({ hour: index, ...slot, models: sortedModels(slot.models) })),
+      hourOfDayAll: state.allSlots.map((slot, index) => ({ hour: index, ...slot, models: sortedModels(slot.models) })),
       today,
       week,
       byModel,
       allTime,
       allTimeByModel,
-      allSince: Number.isFinite(firstTime) ? firstTime : null,
+      allSince: Number.isFinite(state.firstTime) ? state.firstTime : null,
       start,
       sessions,
       queued: queue.length,
@@ -446,7 +590,9 @@ export function apply(ctx) {
     }
     try {
       await collect();
-      return { ok: true, value: aggregate() };
+      const tokenState = { totals, allModels, allDays, allSlots, firstTime };
+      const costState = { totals: totalsC, allModels: allModelsC, allDays: allDaysC, allSlots: allSlotsC, firstTime };
+      return { ok: true, value: { ...aggregate(tokenState), cost: aggregate(costState) } };
     } catch (error) {
       return { ok: false, error: { code: 'token-usage/failed', message: describe(error) } };
     }

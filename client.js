@@ -12,21 +12,47 @@ window.__ModuleLoader__.load({
 		const REFRESH_MS = 10000;
 		const CHART_WIDTH = 720;
 		const CHART_HEIGHT = 200;
+// Day-bar volume tiers, cool -> hot. One colour per bucket and one legend row each;
+// the last entry is unbounded (covers everything above it). 'tokens' compares the
+// raw token total (M), 'cost' the CNY total, so the same chart serves both tabs.
+const DAY_TIERS = {
+	tokens: [[50e6, '<50M'], [100e6, '50–100M'], [150e6, '100–150M'], [200e6, '150–200M'], [250e6, '200–250M'], [300e6, '250–300M'], [Infinity, '≥300M']],
+	cost: [[300, '<¥300'], [500, '¥300–500'], [800, '¥500–800'], [1000, '¥800–1000'], [1500, '¥1000–1500'], [2000, '¥1500–2000'], [Infinity, '≥¥2000']]
+};
+const TIER_COLORS = ['#4c8ff0', '#22b8cf', '#40c057', '#fcc419', '#fd7e14', '#f03e3e', '#9c36b5'];
+const dayTierList = (scale) => (DAY_TIERS[scale] || DAY_TIERS.tokens).map(([, label], index) => ({ label, color: TIER_COLORS[index] }));
+/** Bucket index of a value, or -1 when there is nothing to colour (missing/zero). */
+const dayTierIndex = (scale, value) => {
+	const tiers = DAY_TIERS[scale] || DAY_TIERS.tokens;
+	const num = Number(value);
+	if (!Number.isFinite(num) || num <= 0) return -1;
+	for (let index = 0; index < tiers.length; index += 1) if (num < tiers[index][0]) return index;
+	return tiers.length - 1;
+};
+const dayTierColor = (scale, value) => {
+	const index = dayTierIndex(scale, value);
+	return index < 0 ? 'var(--dsw-alias-brand-primary)' : TIER_COLORS[index];
+};
+
 		const WEEKDAYS = ['dow.0', 'dow.1', 'dow.2', 'dow.3', 'dow.4', 'dow.5', 'dow.6'];
 
 		const CSS_ID = '@local/dsh-token-stats/tab.css';
 		const CSS = [
 			'.dtu-root{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:94%;margin:0 auto;max-height:100%;overflow:auto;padding:16px;box-sizing:border-box;color:var(--dsw-alias-label-primary)}',
 		/* 大屏仪表盘网格(>=1280px)：今日卡占整行、内部 图表|矩阵 分栏；每日用量在左，按模型+总览在右上下堆叠，各时段用量单独一行垫底；窄屏自动退回单列 */
-		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(3){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:20px;row-gap:8px;align-items:center}.dtu-root>.dtu-card:nth-child(3)>.dtu-card-head{grid-column:1/-1}.dtu-root>.dtu-card:nth-child(3)>.dtu-chart{grid-column:1;grid-row:2;display:flex;align-items:center}.dtu-root>.dtu-card:nth-child(3)>.dtu-table,.dtu-root>.dtu-card:nth-child(3)>.dtu-note{grid-column:2;grid-row:2}.dtu-root>.dtu-card:nth-child(4){grid-column:1;grid-row:4/span 2}.dtu-root>.dtu-card:nth-child(5){grid-column:2;grid-row:4}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}}',
+		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(3){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr);column-gap:20px;row-gap:8px}.dtu-root>.dtu-card:nth-child(3)>.dtu-card-head{grid-column:1/-1;grid-row:1}.dtu-root>.dtu-card:nth-child(3)>.dtu-legend{grid-column:1/-1;grid-row:2}.dtu-root>.dtu-card:nth-child(3)>.dtu-chartcol{grid-column:1;grid-row:3;align-self:center}.dtu-root>.dtu-card:nth-child(3)>.dtu-table,.dtu-root>.dtu-card:nth-child(3)>.dtu-note{grid-column:2;grid-row:3;align-self:start}.dtu-root>.dtu-card:nth-child(4){grid-column:1;grid-row:4/span 2}.dtu-root>.dtu-card:nth-child(5){grid-column:2;grid-row:4}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}}',
 		'@media (min-width:1800px){.dtu-stat-value{font-size:22px;line-height:30px}}',
 		'.dtu-icon{display:block}',
 			'.dtu-head{display:flex;flex-direction:column;gap:4px}',
+		'.dtu-modes{display:flex;gap:6px;margin-top:6px}',
+		'.dtu-mode{border:.5px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-tertiary);border-radius:8px;padding:3px 12px;font-size:12px;cursor:pointer;font-family:inherit}',
+		'.dtu-mode-on{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;font-weight:600}',
 			'.dtu-title{font-size:14px;line-height:20px;font-weight:600}',
 			'.dtu-note{color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px}',
 			'.dtu-error{color:var(--dsw-alias-state-error-primary);font-size:13px;line-height:20px}',
 			'.dtu-warn{color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:20px}',
 			'.dtu-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}',
+		'.dtu-card .dtu-stats{grid-template-columns:repeat(3,minmax(0,1fr))}',
 			'.dtu-stat{border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);padding:10px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}',
 			'.dtu-stat-label{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}',
 			'.dtu-stat-value{font-size:19px;line-height:26px;font-variant-numeric:tabular-nums}',
@@ -36,6 +62,7 @@ window.__ModuleLoader__.load({
 			'.dtu-card-title{font-size:13px;line-height:20px;font-weight:600}',
 			'.dtu-svg{display:block;width:100%;height:auto}',
 		'.dtu-chart{position:relative}',
+		'.dtu-chartcol{display:flex;flex-direction:column;gap:8px}',
 		/* 各时段用量(全部时间)卡：图表在卡片剩余空间内垂直居中（卡片被同行更高卡片拉伸时上下留白对称） */
 		'.dtu-root>.dtu-card:nth-child(6)>.dtu-chart{flex:1 1 auto;align-items:center;display:flex;min-height:0}',
 		'.dtu-tip{position:absolute;pointer-events:none;background:var(--dsw-alias-settings-card-fill);border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 10px;font-size:11px;line-height:16px;box-shadow:0 4px 16px rgba(0,0,0,.28);white-space:nowrap;z-index:10;font-variant-numeric:tabular-nums}',
@@ -68,14 +95,11 @@ window.__ModuleLoader__.load({
 			'.dtu-subrow td:first-child{padding-left:22px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
 			'.dtu-bar{fill:var(--dsw-alias-brand-primary);opacity:.82;transition:opacity .12s ease}',
 			'.dtu-bar[data-dim="true"]{opacity:.28}',
-			'.dtu-bar-t1{fill:#5aa9e6}',
-			'.dtu-bar-t2{fill:#6ec6c9}',
-			'.dtu-bar-t3{fill:#7ed492}',
-			'.dtu-bar-t4{fill:#e8a33d}',
-			'.dtu-bar-t5{fill:#e5484d}',
 			'.dtu-bar-label{fill:var(--dsw-alias-label-tertiary);font-size:10px;font-variant-numeric:tabular-nums}',
 			'.dtu-avg{stroke:#e5484d;stroke-width:1;stroke-dasharray:4 4;opacity:.9}',
 			'.dtu-avg-label{fill:#e5484d;font-size:10px;font-weight:600}',
+			'.dtu-avg2{stroke:#b18cf2;stroke-width:1;stroke-dasharray:2 4;opacity:.9}',
+			'.dtu-avg2-label{fill:#b18cf2;font-size:10px;font-weight:600}',
 			'.dtu-mh{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
 			'.dtu-num{font-variant-numeric:tabular-nums}',
 			'.dtu-strong{font-weight:600}',
@@ -89,6 +113,9 @@ window.__ModuleLoader__.load({
 			'.dtu-legend-item{display:flex;align-items:center;gap:6px;max-width:190px}',
 			'.dtu-legend-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
 			'.dtu-legend-swatch{flex:0 0 auto;display:inline-block;width:18px;border-top:2px solid var(--dsw-alias-brand-primary)}',
+			'.dtu-legend-swatch-dash{border-top-style:dashed}',
+			'.dtu-line-cmp{fill:none;stroke:#e5484d;stroke-width:1.4;stroke-dasharray:5 4;opacity:.85}',
+			'.dtu-peakmark{fill:#e6c35a;font-size:11px;font-weight:600}',
 			'.dtu-titles{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}'
 		].join('');
 		if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(CSS_ID) + ']') === null) {
@@ -101,11 +128,14 @@ window.__ModuleLoader__.load({
 
 		const zh = {
 			tab: 'Token 用量',
+			'cost.legacy': '费用数据需要重启应用后才会出现（当前运行的 Host 还是旧版本）。请完全退出 DSH（⌘Q）再重新打开。',
 			heading: 'Token 用量',
+			'heading.cost': '费用',
 			subtitle: '统计本机所有会话日志中记录的 token 消耗（本地时区 {zone}）。',
+			'subtitle.cost': '按模型价格折算的花费（CNY，高峰/平峰费率）',
 			'stat.today': '今日',
 			'stat.week': '近 7 天',
-			'stat.average': '日均（近 7 天）',
+			'stat.average': '日均（全部时间 {days} 天）',
 			'stat.calls': '调用次数（近 7 天）',
 			'stat.maxday': '单日最多（全部时间）',
 			'stat.mindingay': '单日最少（全部时间）',
@@ -128,6 +158,9 @@ window.__ModuleLoader__.load({
 			'empty.alltime': '还没有任何模型用量记录。',
 			'card.day.note': '{from} 至 {to}',
 			'card.hour.matrix': '各时段 × 模型（合计）',
+			'legend.today': '今日',
+			'legend.hourCompare': '全部时间同时段日均',
+			'tip.compare': '同时段日均',
 			'card.day.matrix': '每日 × 模型（合计）',
 			'card.slot': '各时段用量（全部时间）',
 			'slot.note': '自 {since} 起 · 共 {days} 天',
@@ -136,7 +169,8 @@ window.__ModuleLoader__.load({
 			'table.slot.caption': '按小时明细（全部时间累计 / 日均）',
 			'slot.matrix.caption': '时段 × 模型（全部时间累计）',
 			'empty.slot': '还没有按小时统计到的用量。',
-			'avg.label': '日均',
+			'avg.label': '日均（全部时间 {days} 天）',
+			'avg.week.label': '近 7 天日均',
 			'tip.day': '{date}（{dow}）：{total} tokens，输入 {input} / 输出 {output}，{calls} 次调用',
 			'tip.hour': '{hour}：{total} tokens，输入 {input} / 输出 {output}，{calls} 次调用',
 			'table.day.caption': '按天明细（点击行展开分模型用量）',
@@ -156,8 +190,8 @@ window.__ModuleLoader__.load({
 			'state.problem': '最近一次读取出错：{message}',
 			'state.stale': '刷新失败：{message}（显示上次结果）',
 			'state.updated': '更新于 {time} · 时区 {zone}',
-			'chart.day.aria': '近 7 天每日 token 用量折线图',
-			'chart.hour.aria': '今日每小时 token 用量折线图',
+			'chart.day.aria': '近 7 天每日 token 用量柱状图：含全部时间与近 7 天两条日均参考线',
+			'chart.hour.aria': '今日每小时 token 用量折线图：含全部时间同时段日均对比线与峰值小时标注',
 			'dow.0': '周日',
 			'dow.1': '周一',
 			'dow.2': '周二',
@@ -169,11 +203,14 @@ window.__ModuleLoader__.load({
 
 		const en = {
 			tab: 'Token usage',
+			'cost.legacy': 'Cost data needs the app restarted to appear (the running Host is still the old version). Quit DSH (Cmd+Q) and reopen it.',
+			'heading.cost': 'Spending',
 			heading: 'Token usage',
 			subtitle: 'Tokens recorded in every session log on this machine (local time zone {zone}).',
+			'subtitle.cost': 'Cost converted at model list rates (CNY, peak/off-peak)',
 			'stat.today': 'Today',
 			'stat.week': 'Last 7 days',
-			'stat.average': 'Daily average (7 days)',
+			'stat.average': 'Daily average ({days}-day span)',
 			'stat.calls': 'Calls (7 days)',
 			'stat.maxday': 'Max single day (all time)',
 			'stat.mindingay': 'Min single day (all time)',
@@ -191,6 +228,9 @@ window.__ModuleLoader__.load({
 			'stat.all': 'All time',
 			'card.alltime': 'Overview (all time)',
 			'card.hour.matrix': 'By hour and model (total)',
+			'legend.today': 'Today',
+			'legend.hourCompare': 'All-time average per hour',
+			'tip.compare': 'Hourly avg (all time)',
 			'card.day.matrix': 'By day and model (total)',
 			'card.slot': 'Usage by hour (all time)',
 			'slot.note': 'since {since} · {days} days',
@@ -199,7 +239,8 @@ window.__ModuleLoader__.load({
 			'table.slot.caption': 'Per hour (all-time total / daily average)',
 			'slot.matrix.caption': 'Hour × model (all-time total)',
 			'empty.slot': 'No hourly usage recorded yet.',
-			'avg.label': 'avg',
+			'avg.label': 'Daily average ({days}-day span)',
+			'avg.week.label': '7-day avg',
 			'card.alltime.note': 'since {since} · {sessions} sessions · {total} tokens in total',
 			'table.alltime.caption': 'Per-model breakdown (all time)',
 			'row.total': 'Total',
@@ -224,8 +265,8 @@ window.__ModuleLoader__.load({
 			'state.problem': 'Last read failed: {message}',
 			'state.stale': 'Refresh failed: {message} (showing the previous reading)',
 			'state.updated': 'Updated {time} · time zone {zone}',
-			'chart.day.aria': 'Line chart of daily token usage over the last seven days',
-			'chart.hour.aria': 'Line chart of token usage per hour today',
+			'chart.day.aria': 'Bar chart of daily token usage over the last seven days, with all-time and 7-day average guide lines',
+			'chart.hour.aria': 'Line chart of token usage per hour today, with an all-time per-hour average line and a peak hour mark',
 			'dow.0': 'Sun',
 			'dow.1': 'Mon',
 			'dow.2': 'Tue',
@@ -253,6 +294,18 @@ window.__ModuleLoader__.load({
 			}
 			return `${(value / 1000000).toFixed(2)}M`;
 		}
+
+/** CNY amount for the cost tab. */
+		function formatCny(value) {
+			const num = Number(value);
+			if (!Number.isFinite(num) || num === 0) return '¥0';
+			const abs = Math.abs(num);
+			const digits = abs >= 1000 ? 0 : abs >= 10 ? 1 : 2;
+			return '¥' + num.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+		}
+		/** Number formatter for the visible tab: tokens by default, CNY in cost mode. */
+		const FmtContext = React.createContext(formatTokens);
+		const useFmt = () => React.useContext(FmtContext);
 
 		function formatClock(time) {
 			const date = new Date(time);
@@ -282,6 +335,7 @@ window.__ModuleLoader__.load({
 		}
 
 		function LineChart(props) {
+			const fmt = useFmt();
 			const rows = props.rows;
 			const ticks = props.ticks;
 			const tooltips = props.tooltips;
@@ -292,10 +346,14 @@ window.__ModuleLoader__.load({
 			const padRight = 12;
 			const padTop = 14;
 			const padBottom = 36;
+			const compare = Array.isArray(props.compare) && props.compare.length === count ? props.compare : null;
+			const chartHeight = typeof props.height === 'number' && props.height > 0 ? props.height : CHART_HEIGHT;
+			const baseH = chartHeight;
 			const innerWidth = CHART_WIDTH - padLeft - padRight;
-			const innerHeight = CHART_HEIGHT - padTop - padBottom;
+			const innerHeight = baseH - padTop - padBottom;
 			let peak = 0;
 			for (const row of rows) peak = Math.max(peak, row.total);
+			if (compare) for (const value of compare) peak = Math.max(peak, value);
 			const scale = peak > 0 ? peak : 1;
 			const step = count > 1 ? innerWidth / (count - 1) : 0;
 			const pointX = (index) => padLeft + (count > 1 ? step * index : innerWidth / 2);
@@ -320,9 +378,16 @@ window.__ModuleLoader__.load({
 						y: round(pointY(value)) + 4,
 						textAnchor: 'end',
 						className: 'dtu-tick'
-					}, formatTokens(value))
+					}, fmt(value))
 				]));
 			});
+			if (compare) {
+				children.push(h('polyline', {
+					key: 'compare',
+					points: compare.map((value, index) => `${round(pointX(index))},${round(pointY(value))}`).join(' '),
+					className: 'dtu-line-cmp'
+				}));
+			}
 			children.push(h('polygon', { key: 'area', points: area, className: 'dtu-area' }));
 			children.push(h('polyline', { key: 'curve', points: curve, className: 'dtu-line' }));
 			rows.forEach((row, index) => {
@@ -334,11 +399,28 @@ window.__ModuleLoader__.load({
 					className: 'dtu-dot'
 				}, h('title', null, tooltips[index])));
 			});
+			if (typeof props.peakLabel === 'string' && props.peakLabel.length > 0) {
+				let peakIndex = -1;
+				for (let index = 0; index < count; index += 1) {
+					if (rows[index].total > 0 && (peakIndex === -1 || rows[index].total > rows[peakIndex].total)) peakIndex = index;
+				}
+				if (peakIndex >= 0) {
+					const px = pointX(peakIndex);
+					const anchor = px < padLeft + 70 ? 'start' : px > padLeft + innerWidth - 70 ? 'end' : 'middle';
+					children.push(h('text', {
+						key: 'peak-mark',
+						x: round(anchor === 'start' ? px - 6 : anchor === 'end' ? px + 6 : px),
+						y: round(Math.max(padTop - 2, pointY(rows[peakIndex].total) - 10)),
+						textAnchor: anchor,
+						className: 'dtu-peakmark'
+					}, props.peakLabel));
+				}
+			}
 			ticks.forEach((lines, index) => {
 				children.push(h('g', { key: `tick-${index}` }, lines.map((text, line) => h('text', {
 					key: `tick-${index}-${line}`,
 					x: round(pointX(index)),
-					y: CHART_HEIGHT - 22 + line * 13,
+					y: baseH - 22 + line * 13,
 					textAnchor: 'middle',
 					className: 'dtu-tick'
 				}, text))));
@@ -378,7 +460,7 @@ window.__ModuleLoader__.load({
 			const svg = h('svg', {
 				key: 'svg',
 				className: 'dtu-svg',
-				viewBox: `0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`,
+				viewBox: `0 0 ${CHART_WIDTH} ${chartHeight}`,
 				role: 'img',
 				'aria-label': props.label,
 				onMouseMove: onMove,
@@ -391,7 +473,7 @@ window.__ModuleLoader__.load({
 				const row = rows[hover];
 				const label = Array.isArray(ticks[hover]) && ticks[hover].length > 0 ? ticks[hover][0] : String(hover);
 				const tipX = Math.min(88, Math.max(12, (pointX(hover) / CHART_WIDTH) * 100));
-				const tipY = (pointY(row.total) / CHART_HEIGHT) * 100;
+				const tipY = (pointY(row.total) / chartHeight) * 100;
 				tip = h('div', {
 					key: 'tip',
 					className: 'dtu-tip',
@@ -402,10 +484,11 @@ window.__ModuleLoader__.load({
 					}
 				}, [
 					h('div', { key: 'label', className: 'dtu-tip-label' }, label),
-					tipRow('input', t('col.input'), formatTokens(row.input)),
-					row.cache > 0 ? tipRow('cache', t('col.cache'), formatTokens(row.cache)) : null,
-					tipRow('output', t('col.output'), formatTokens(row.output)),
-					tipRow('total', t('col.total'), formatTokens(row.total), true),
+					tipRow('input', t('col.input'), fmt(row.input)),
+					row.cache > 0 ? tipRow('cache', t('col.cache'), fmt(row.cache)) : null,
+					tipRow('output', t('col.output'), fmt(row.output)),
+					compare !== null && compare[hover] > 0 ? tipRow('compare', t('tip.compare'), fmt(compare[hover])) : null,
+					tipRow('total', t('col.total'), fmt(row.total), true),
 					tipRow('calls', t('col.calls'), String(row.calls))
 				]);
 			}
@@ -415,6 +498,7 @@ window.__ModuleLoader__.load({
 
 		/** Weekly bar chart: one rounded bar per day, value labels, average guide, hover tip. */
 		function BarChart(props) {
+			const fmt = useFmt();
 			const rows = props.rows;
 			const t = props.t;
 			const [hover, setHover] = React.useState(null);
@@ -438,16 +522,19 @@ window.__ModuleLoader__.load({
 			const barW = Math.min(48, slot * 0.5);
 			const barX = (index) => padLeft + slot * index + (slot - barW) / 2;
 			const barH = (value) => (peak > 0 ? Math.max(0, (value / scale) * innerH) : 0);
-			const average = count > 0 ? sum / count : 0;
+			// Dashed guide: the all-time daily average the caller supplies, so the bars are
+			// read against the whole recorded span, not the mean of the visible week.
+			const average = typeof props.average === 'number' && Number.isFinite(props.average) && props.average > 0
+				? props.average
+				: (count > 0 ? sum / count : 0);
+			// Second guide: the mean of the visible 7 bars, in its own color (dtu-avg2)
+			// so the all-time baseline and the week's own average stay distinguishable.
+			// When the two values coincide (short history), the extra line adds nothing.
+			const weekAverage = count > 0 ? sum / count : 0;
+			const showWeekLine = weekAverage > 0 && (average === 0 || Math.abs(weekAverage - average) >= average * 0.005);
 			// Tiered fill by daily volume: cool = light days, hot = heavy days.
-			const barTierClass = (value) => {
-				if (value <= 5e6) return 'dtu-bar dtu-bar-t1';
-				if (value <= 10e6) return 'dtu-bar dtu-bar-t2';
-				if (value <= 50e6) return 'dtu-bar dtu-bar-t3';
-				if (value <= 100e6) return 'dtu-bar dtu-bar-t4';
-				if (value <= 200e6) return 'dtu-bar';
-				return 'dtu-bar dtu-bar-t5';
-			};
+			// props.tierScale picks the token (M) or CNY (cost) tier table.
+			const tierScale = props.tierScale === 'cost' ? 'cost' : 'tokens';
 			const children = [h('title', { key: 'label' }, props.label)];
 			if (peak > 0) {
 				for (const [index, value] of [peak, peak / 2].entries()) {
@@ -473,7 +560,8 @@ window.__ModuleLoader__.load({
 					width: Math.round(barW * 10) / 10,
 					height: Math.round(Math.max(heightValue, row.total > 0 ? 2 : 0) * 10) / 10,
 					rx: 3,
-					className: barTierClass(row.total),
+					className: 'dtu-bar',
+					style: { fill: dayTierColor(tierScale, row.total) },
 					'data-dim': hover !== null && hover !== index ? 'true' : 'false'
 				}));
 				const lines = Array.isArray(props.labels[index]) ? props.labels[index] : [];
@@ -493,7 +581,7 @@ window.__ModuleLoader__.load({
 						y: Math.round(y - 6),
 						textAnchor: 'middle',
 						className: 'dtu-bar-label'
-					}, formatTokens(row.total)));
+					}, fmt(row.total)));
 				}
 			});
 			if (average > 0) {
@@ -507,7 +595,19 @@ window.__ModuleLoader__.load({
 					y: 14,
 					textAnchor: 'start',
 					className: 'dtu-avg-label'
-				}, `${t('avg.label')} ${formatTokens(average)}`));
+				}, `${typeof props.averageLabel === 'string' && props.averageLabel.length > 0 ? props.averageLabel : t('avg.label')} ${fmt(average)}`));
+			}
+			if (showWeekLine) {
+				const y2 = padTop + innerH - barH(weekAverage);
+				children.push(h('line', { key: 'avg2', x1: padLeft, x2: padLeft + innerW, y1: Math.round(y2), y2: Math.round(y2), className: 'dtu-avg2' }));
+				// Right side of the same reserved top row, so the two labels never collide.
+				children.push(h('text', {
+					key: 'avg2-label',
+					x: padLeft + innerW,
+					y: 14,
+					textAnchor: 'end',
+					className: 'dtu-avg2-label'
+				}, `${t('avg.week.label')} ${fmt(weekAverage)}`));
 			}
 			const svg = h('svg', {
 				key: 'svg',
@@ -549,10 +649,10 @@ window.__ModuleLoader__.load({
 					}
 				}, [
 					h('div', { key: 'label', className: 'dtu-tip-label' }, lines.join(' ')),
-					tipRow('input', t('col.input'), formatTokens(row.input)),
-					row.cache > 0 ? tipRow('cache', t('col.cache'), formatTokens(row.cache)) : null,
-					tipRow('output', t('col.output'), formatTokens(row.output)),
-					tipRow('total', t('col.total'), formatTokens(row.total), true),
+					tipRow('input', t('col.input'), fmt(row.input)),
+					row.cache > 0 ? tipRow('cache', t('col.cache'), fmt(row.cache)) : null,
+					tipRow('output', t('col.output'), fmt(row.output)),
+					tipRow('total', t('col.total'), fmt(row.total), true),
 					tipRow('calls', t('col.calls'), String(row.calls))
 				]);
 			}
@@ -561,6 +661,7 @@ window.__ModuleLoader__.load({
 
 		/** Multi-series line chart over the 24 slots of a day: one colored line per series. */
 		function SlotLineChart(props) {
+			const fmt = useFmt();
 			const series = props.series;
 			const count = props.count;
 			const padLeft = 56;
@@ -617,7 +718,7 @@ window.__ModuleLoader__.load({
 				if (tipLabelRef.current) tipLabelRef.current.textContent = `${pad2(index)}:00`;
 				for (let i = 0; i < series.length; i += 1) {
 					const valueEl = tipValueRefs.current[i];
-					if (valueEl) valueEl.textContent = formatTokens(series[i].values[index] || 0);
+					if (valueEl) valueEl.textContent = fmt(series[i].values[index] || 0);
 				}
 			};
 			const updateHover = (index) => {
@@ -678,7 +779,7 @@ window.__ModuleLoader__.load({
 			guides.forEach((value, index) => {
 				children.push(h('g', { key: `guide-${index}` }, [
 					h('line', { key: 'line', x1: padLeft, x2: padLeft + innerWidth, y1: round(pointY(value)), y2: round(pointY(value)), className: 'dtu-grid' }),
-					h('text', { key: 'value', x: padLeft - 8, y: round(pointY(value)) + 4, textAnchor: 'end', className: 'dtu-tick' }, formatTokens(value))
+					h('text', { key: 'value', x: padLeft - 8, y: round(pointY(value)) + 4, textAnchor: 'end', className: 'dtu-tick' }, fmt(value))
 				]));
 			});
 			// Model lines first, so the overall total line renders on top.
@@ -752,7 +853,7 @@ window.__ModuleLoader__.load({
 					'data-strong': entry.key === 'total' ? 'true' : 'false'
 				}, [
 					h('span', { key: 'label' }, entry.label),
-					h('span', { key: 'value', ref: (el) => { tipValueRefs.current[i] = el; } }, formatTokens(entry.values[0] || 0))
+					h('span', { key: 'value', ref: (el) => { tipValueRefs.current[i] = el; } }, fmt(entry.values[0] || 0))
 				]))
 			]);
 			return h('div', { className: props.wrapperClass || 'dtu-chart' }, [svg, tip]);
@@ -802,6 +903,7 @@ window.__ModuleLoader__.load({
 
 		/** Per-model breakdown table with a share bar in the first cell. */
 		function ModelTable(props) {
+			const fmt = useFmt();
 			const t = props.t;
 			const rows = props.rows;
 			const total = props.total;
@@ -818,10 +920,10 @@ window.__ModuleLoader__.load({
 							h('div', { key: 'bar', className: 'dtu-share' }, h('i', { key: 'fill', className: 'dtu-share-fill', style: { width: share.toFixed(1) + '%' } })),
 							h('div', { key: 'name', className: 'dtu-model-name', title: row.model }, row.model)
 						]),
-						h('td', { key: `${index}-1` }, formatTokens(row.input)),
-						h('td', { key: `${index}-1c` }, formatTokens(row.cache)),
-						h('td', { key: `${index}-2` }, formatTokens(row.output)),
-						h('td', { key: `${index}-3` }, formatTokens(row.total)),
+						h('td', { key: `${index}-1` }, fmt(row.input)),
+						h('td', { key: `${index}-1c` }, fmt(row.cache)),
+						h('td', { key: `${index}-2` }, fmt(row.output)),
+						h('td', { key: `${index}-3` }, fmt(row.total)),
 						h('td', { key: `${index}-4` }, String(row.calls)),
 								h('td', { key: `${index}-5` }, share.toFixed(1) + '%')
 					]);
@@ -836,7 +938,15 @@ window.__ModuleLoader__.load({
 		 * Slot × model matrix: one row per slot (hour or day), one column per model.
 		 * `renderLabel(slot, index)` renders the first column, `firstColHeader` its header.
 		 */
+		/**
+		 * Donut chart of a small number of slices (model-source groups).
+		 * Center shows the grand total; hovering a slice pins a tip with the
+		 * group's usage, share and member models (same fixed-tip convention
+		 * as the line charts).
+		 */
+
 		function ModelMatrix(props) {
+			const fmt = useFmt();
 			const t = props.t;
 			const slots = props.slots;
 			const models = props.models;
@@ -858,10 +968,10 @@ window.__ModuleLoader__.load({
 						h('td', { key: 'label' }, renderLabel(slot, index)),
 						...models.map((model) => {
 							const entry = byModel.get(model);
-							return h('td', { key: `c-${model}`, className: 'dtu-num' }, entry === void 0 ? '—' : formatTokens(entry.total));
+							return h('td', { key: `c-${model}`, className: 'dtu-num' }, entry === void 0 ? '—' : fmt(entry.total));
 						}),
 						h('td', { key: 'total', className: 'dtu-num dtu-strong' }, [
-							formatTokens(slot.total),
+							fmt(slot.total),
 							grand > 0 ? h('span', { key: 'pct', className: 'dtu-pct' }, `${((slot.total / grand) * 100).toFixed(1)}%`) : null
 						])
 					]);
@@ -878,12 +988,12 @@ window.__ModuleLoader__.load({
 								}
 							}
 							return h('td', { key: `s-${model}`, className: 'dtu-num dtu-sum' }, [
-								formatTokens(total),
+								fmt(total),
 								grand > 0 ? h('span', { key: 'pct', className: 'dtu-pct' }, `${((total / grand) * 100).toFixed(1)}%`) : null
 							]);
 						}),
 						h('td', { key: 'grand', className: 'dtu-num dtu-strong' }, [
-							formatTokens(grand),
+							fmt(grand),
 							grand > 0 ? h('span', { key: 'pct', className: 'dtu-pct' }, '100%') : null
 						])
 					]);
@@ -914,6 +1024,8 @@ window.__ModuleLoader__.load({
 
 		function TokenUsageTab(props) {
 			const request = props.request;
+			const [mode, setMode] = React.useState('tokens');
+			const fmt = mode === 'cost' ? formatCny : formatTokens;
 			const t = props.t;
 			const readLocaleRevision = props.readLocaleRevision;
 			const onLocaleChange = props.onLocaleChange;
@@ -966,13 +1078,20 @@ window.__ModuleLoader__.load({
 			}
 			if (state.data === null) {
 				return h('section', { className: 'dtu-root' }, [
-					h('div', { key: 'title', className: 'dtu-title' }, t('heading')),
+					h('div', { key: 'title', className: 'dtu-title' }, t(mode === 'cost' ? 'heading.cost' : 'heading')),
 					h('div', { key: 'error', className: 'dtu-error' }, `${t('state.error')}: ${state.error ?? ''}`)
 				]);
 			}
 
-			const data = state.data;
+			const data = state.data === null ? null : mode === 'cost' ? (state.data.cost !== void 0 ? state.data.cost : null) : state.data;
+			if (mode === 'cost' && data === null && state.data !== null) {
+				return h('section', { className: 'dtu-root' }, [
+					h('div', { key: 'title', className: 'dtu-title' }, t('heading.cost')),
+					h('div', { key: 'legacy', className: 'dtu-note' }, t('cost.legacy'))
+				]);
+			}
 			const zone = typeof data.timeZone === 'string' && data.timeZone.length > 0 ? data.timeZone : 'local';
+			const dayTierScale = mode === 'cost' ? 'cost' : 'tokens';
 			const dayRows = Array.isArray(data.days) ? data.days.map(bucketOf) : [];
 			const hourRows = Array.isArray(data.hours) ? data.hours.map(bucketOf) : [];
 			const dayKeys = Array.isArray(data.days) ? data.days.map((row) => String(row.key)) : [];
@@ -995,8 +1114,8 @@ window.__ModuleLoader__.load({
 			const dayDetail = (index) => {
 				const counts = allTimeDayRows[index];
 				const breakdown = counts.cache > 0
-					? t('detail.inOutCache', { input: formatTokens(counts.input), cache: formatTokens(counts.cache), output: formatTokens(counts.output) })
-					: t('detail.inOut', { input: formatTokens(counts.input), output: formatTokens(counts.output) });
+					? t('detail.inOutCache', { input: fmt(counts.input), cache: fmt(counts.cache), output: fmt(counts.output) })
+					: t('detail.inOut', { input: fmt(counts.input), output: fmt(counts.output) });
 				return `${dayLabel(index)} · ${breakdown}`;
 			};
 			const today = bucketOf(data.today);
@@ -1049,6 +1168,15 @@ window.__ModuleLoader__.load({
 				return Math.max(1, Math.round((now.getTime() - start.getTime()) / 86_400_000) + 1);
 			})();
 			const allSlots = Array.isArray(data.hourOfDayAll) ? data.hourOfDayAll : [];
+		// All-time average per hour of day (total ÷ covered days): the red dashed
+			// comparison line, same convention as the daily chart's all-time average.
+			const hourCompare = allSlots.length === 24 && daysCovered > 1
+				? allSlots.map((slot) => (Number(slot.total) || 0) / daysCovered)
+				: null;
+			let peakSlot = null;
+			for (const slot of hourSlots) {
+				if (slot.total > 0 && (peakSlot === null || slot.total > peakSlot.total)) peakSlot = slot;
+			}
 			// Multi-series for the by-slot chart (all time): overall total plus one line
 			// per model; brand color for the total, a fixed palette for the models.
 			const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e6c35a', '#6ec6c9'];
@@ -1069,21 +1197,25 @@ window.__ModuleLoader__.load({
 				})
 			})));
 
-			const dayTicks = dayRows.map((bucket, index) => [
+		const dayTicks = dayRows.map((bucket, index) => [
 				t(WEEKDAYS[Array.isArray(data.days) ? Number(data.days[index].dow) || 0 : 0]),
 				dayKeys[index].slice(5).replace('-', '/')
 			]);
 			const hourTicks = hourSlots.map((slot) => (slot.hour % 3 === 0 ? [`${pad2(slot.hour)}:00`] : []));
 			const hourTips = hourSlots.map((slot) => t('tip.hour', {
 				hour: `${pad2(slot.hour)}:00`,
-				total: formatTokens(slot.total),
-				input: formatTokens(slot.input),
-				output: formatTokens(slot.output),
+				total: fmt(slot.total),
+				input: fmt(slot.input),
+				output: fmt(slot.output),
 				calls: slot.calls
 			}));
 
 			const activeHours = hourSlots.filter((slot) => slot.calls > 0);
 			const average = week.calls > 0 ? week.total / week.calls : 0;
+			// Daily average over the WHOLE recorded span — all-time total ÷ covered days
+			// (the first recorded event's local day through today), the same denominator
+			// the all-time by-slot card uses.
+			const allDailyAverage = allTime.total / daysCovered;
 			const footnotes = [];
 			if (data.scanning === true) {
 				footnotes.push(t('state.scanning', { done: Number(data.sessions) || 0, left: Number(data.queued) || 0 }));
@@ -1094,83 +1226,116 @@ window.__ModuleLoader__.load({
 			}
 			if (state.error !== null) footnotes.push(t('state.stale', { message: state.error }));
 
-			return h('section', { className: 'dtu-root', 'data-locale-revision': localeRevision }, [
+			return h(FmtContext.Provider, { value: fmt }, h('section', { className: 'dtu-root', 'data-locale-revision': localeRevision }, [
 				h('header', { key: 'head', className: 'dtu-head' }, [
-					h('div', { key: 'title', className: 'dtu-title' }, t('heading')),
-					h('div', { key: 'subtitle', className: 'dtu-note' }, t('subtitle', { zone }))
+					h('div', { key: 'title', className: 'dtu-title' }, t(mode === 'cost' ? 'heading.cost' : 'heading')),
+					h('div', { key: 'subtitle', className: 'dtu-note' }, t(mode === 'cost' ? 'subtitle.cost' : 'subtitle', { zone })),
+				h('div', { key: 'modes', className: 'dtu-modes' }, [
+					h('button', {
+						key: 'tokens',
+						type: 'button',
+						className: 'dtu-mode' + (mode === 'tokens' ? ' dtu-mode-on' : ''),
+						onClick: () => setMode('tokens')
+					}, t('heading')),
+					h('button', {
+						key: 'cost',
+						type: 'button',
+						className: 'dtu-mode' + (mode === 'cost' ? ' dtu-mode-on' : ''),
+						onClick: () => setMode('cost')
+					}, t('heading.cost'))
+				])
 				]),
 				h('div', { key: 'stats', className: 'dtu-stats' }, [
 					h(StatCard, {
 						key: 'today',
 						label: t('stat.today'),
-						value: formatTokens(today.total),
+						value: fmt(today.total),
 						detail: today.cache > 0
-							? t('detail.inOutCache', { input: formatTokens(today.input), cache: formatTokens(today.cache), output: formatTokens(today.output) })
-							: t('detail.inOut', { input: formatTokens(today.input), output: formatTokens(today.output) })
+							? t('detail.inOutCache', { input: fmt(today.input), cache: fmt(today.cache), output: fmt(today.output) })
+							: t('detail.inOut', { input: fmt(today.input), output: fmt(today.output) })
 					}),
 					h(StatCard, {
 						key: 'week',
 						label: t('stat.week'),
-						value: formatTokens(week.total),
+						value: fmt(week.total),
 						detail: week.cache > 0
-							? t('detail.inOutCache', { input: formatTokens(week.input), cache: formatTokens(week.cache), output: formatTokens(week.output) })
-							: t('detail.inOut', { input: formatTokens(week.input), output: formatTokens(week.output) })
+							? t('detail.inOutCache', { input: fmt(week.input), cache: fmt(week.cache), output: fmt(week.output) })
+							: t('detail.inOut', { input: fmt(week.input), output: fmt(week.output) })
 					}),
 					h(StatCard, {
 						key: 'average',
-						label: t('stat.average'),
-						value: formatTokens(week.total / 7),
-						detail: t('detail.inOut', { input: formatTokens(week.input / 7), output: formatTokens(week.output / 7) })
+						label: t('stat.average', { days: daysCovered }),
+						value: fmt(allDailyAverage),
+						detail: allTime.cache > 0
+							? t('detail.inOutCache', { input: fmt(allTime.input / daysCovered), cache: fmt(allTime.cache / daysCovered), output: fmt(allTime.output / daysCovered) })
+							: t('detail.inOut', { input: fmt(allTime.input / daysCovered), output: fmt(allTime.output / daysCovered) })
 					}),
 					h(StatCard, {
 						key: 'maxday',
 						label: t('stat.maxday'),
-						value: dayExtremes.max >= 0 ? formatTokens(allTimeDayRows[dayExtremes.max].total) : '—',
+						value: dayExtremes.max >= 0 ? fmt(allTimeDayRows[dayExtremes.max].total) : '—',
 						detail: dayExtremes.max >= 0 ? dayDetail(dayExtremes.max) : void 0
 					}),
 					h(StatCard, {
 						key: 'mindingay',
 						label: t('stat.mindingay'),
-						value: dayExtremes.min >= 0 ? formatTokens(allTimeDayRows[dayExtremes.min].total) : '—',
+						value: dayExtremes.min >= 0 ? fmt(allTimeDayRows[dayExtremes.min].total) : '—',
 						detail: dayExtremes.min >= 0 ? dayDetail(dayExtremes.min) : void 0
 					}),
 					h(StatCard, {
 						key: 'calls',
 						label: t('stat.calls'),
 						value: String(week.calls),
-						detail: t('average.detail', { value: formatTokens(average) })
+						detail: t('average.detail', { value: fmt(average) })
 					}),
 					h(StatCard, {
 						key: 'all',
 						label: t('stat.all'),
-						value: formatTokens(allTime.total),
+						value: fmt(allTime.total),
 						detail: allTime.cache > 0
-							? t('detail.inOutCache', { input: formatTokens(allTime.input), cache: formatTokens(allTime.cache), output: formatTokens(allTime.output) })
-							: t('detail.inOut', { input: formatTokens(allTime.input), output: formatTokens(allTime.output) })
+							? t('detail.inOutCache', { input: fmt(allTime.input), cache: fmt(allTime.cache), output: fmt(allTime.output) })
+							: t('detail.inOut', { input: fmt(allTime.input), output: fmt(allTime.output) })
 					})
 				]),
 				h('div', { key: 'hour', className: 'dtu-card' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
 						h('div', { key: 'title', className: 'dtu-card-title' }, t('card.hour'))
 					]),
+				h('div', { key: 'legend', className: 'dtu-legend' }, [
+					h('span', { key: 'today', className: 'dtu-legend-item' }, [
+						h('i', { key: 'swatch', className: 'dtu-legend-swatch' }),
+						h('span', { key: 'label', className: 'dtu-legend-label' }, t('legend.today'))
+					]),
+					hourCompare !== null
+						? h('span', { key: 'compare', className: 'dtu-legend-item' }, [
+							h('i', { key: 'swatch', className: 'dtu-legend-swatch dtu-legend-swatch-dash', style: { borderTopColor: '#e5484d' } }),
+							h('span', { key: 'label', className: 'dtu-legend-label' }, t('legend.hourCompare'))
+						])
+						: null,
+				]),
+				h('div', { key: 'chartcol', className: 'dtu-chartcol' }, [
 					h(LineChart, {
 						key: 'chart',
 						rows: hourSlots,
 						ticks: hourTicks,
 						tooltips: hourTips,
+						height: 340,
+						compare: hourCompare,
+						peakLabel: peakSlot !== null ? `${pad2(peakSlot.hour)}:00 · ${fmt(peakSlot.total)}` : null,
 						t: t,
 						label: t('chart.hour.aria')
 					}),
-					activeHours.length === 0
-						? h('div', { key: 'empty', className: 'dtu-note' }, t('empty.hour'))
-						: h(ModelMatrix, {
-							key: 'matrix',
-							caption: t('card.hour.matrix'),
-							slots: activeHours,
-							models: hourModelColumns,
-							emptyText: t('empty.hour'),
-							t: t
-						})
+				]),
+				activeHours.length === 0
+					? h('div', { key: 'empty', className: 'dtu-note' }, t('empty.hour'))
+					: h(ModelMatrix, {
+						key: 'matrix',
+						caption: t('card.hour.matrix'),
+						slots: activeHours,
+						models: hourModelColumns,
+						emptyText: t('empty.hour'),
+						t: t
+					})
 				]),
 				h('div', { key: 'day', className: 'dtu-card' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
@@ -1179,22 +1344,19 @@ window.__ModuleLoader__.load({
 							from: dayKeys[0],
 							to: dayKeys[dayKeys.length - 1]
 						}) : ''),
-						h('div', { key: 'legend', className: 'dtu-legend' }, [
-							['≤5M', '#5aa9e6'],
-							['5–10M', '#6ec6c9'],
-							['10–50M', '#7ed492'],
-							['50–100M', '#e8a33d'],
-							['>100M', 'var(--dsw-alias-brand-primary)'],
-							['>200M', '#e5484d']
-						].map(([text, color]) => h('span', { key: text, className: 'dtu-legend-item' }, [
-							h('i', { key: 'swatch', className: 'dtu-legend-swatch', style: { borderTopColor: color } }),
-							text
-						])))
+						h('div', { key: 'legend', className: 'dtu-legend' },
+							dayTierList(dayTierScale).map((tier) => h('span', { key: tier.label, className: 'dtu-legend-item' }, [
+								h('i', { key: 'swatch', className: 'dtu-legend-swatch', style: { borderTopColor: tier.color } }),
+								tier.label
+							])))
 					]),
 					h(BarChart, {
 						key: 'chart',
+						tierScale: dayTierScale,
 						rows: dayRows,
 						labels: dayTicks,
+						average: allDailyAverage,
+						averageLabel: t('avg.label', { days: daysCovered }),
 						t: t,
 						label: t('chart.day.aria')
 					}),
@@ -1263,7 +1425,7 @@ window.__ModuleLoader__.load({
 						h('div', { key: 'note', className: 'dtu-note' }, allSince > 0 ? t('card.alltime.note', {
 							since: fmtDate(allSince),
 							sessions: Number(data.sessions) || 0,
-							total: formatTokens(allTime.total)
+							total: fmt(allTime.total)
 						}) : '')
 					]),
 					allTimeModels.length === 0
@@ -1276,10 +1438,10 @@ window.__ModuleLoader__.load({
 							t: t,
 							footer: [
 								t('row.total'),
-								formatTokens(allTime.input),
-								formatTokens(allTime.cache),
-								formatTokens(allTime.output),
-								formatTokens(allTime.total),
+								fmt(allTime.input),
+								fmt(allTime.cache),
+								fmt(allTime.output),
+								fmt(allTime.total),
 								String(allTime.calls),
 								allTime.total > 0 ? '100%' : '—'
 							]
@@ -1295,7 +1457,7 @@ window.__ModuleLoader__.load({
 						className: 'dtu-warn'
 					}, text))
 				])
-			]);
+			]));
 		}
 
 		/**
