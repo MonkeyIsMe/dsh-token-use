@@ -1,6 +1,8 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Host half of the token-usage bundle.
@@ -119,78 +121,290 @@ function describe(error) {
 }
 
 // ── Cost (CNY) ─────────────────────────────────────────────────────────────
-// Rates: the user's dsh-claude-style local price table (per 1M tokens, CNY;
-// peak = 2x off-peak already baked into the rates). Models missing from the
-// table cost ¥0. Peak/off-peak hours come from the dsh-claude-style peak-rate
-// catalog cache (DeepSeek schedule: Mon-Fri UTC windows; weekends and CN
-// public holidays are off-peak). Defaults mirror that schedule if the cache
-// is absent.
-const PRICES_LOCAL_FILE = join(homedir(), '.dsh', 'dsh-claude-style', 'prices.local.json');
-const PEAKRATE_CACHE_FILE = join(homedir(), '.dsh', 'cache', 'dsh-claude-style', 'peakrate.json');
+// Rates follow the official price document - the same one dsh-claude-style bills
+// the session footer with (models + published catalog; the source URL rides in
+// the document itself). Two snapshots are read and the newer wins: the packaged
+// dsh-claude-style/lib/prices.json of every installed profile, and the
+// daily-refreshed $DSH_HOME/cache/dsh-claude-style/prices.json.
+// Lookup chain per model: overrides -> document models (exact id, then alias) ->
+// published catalog line (USD per million x usdToCny, official suffix stripping).
+// Peak/off-peak comes from the document's own schedule, so a schedule change
+// upstream is picked up with the rates. Unpriced models cost ¥0.
+// The legacy $DSH_HOME/dsh-claude-style/prices.local.json is still honoured as an
+// override, but nothing has to write it any more.
 
-let priceDoc = null;
-let priceMtime = 0;
-function loadPrices() {
-  try {
-    const stamp = statSync(PRICES_LOCAL_FILE);
-    if (priceDoc === null || stamp.mtimeMs !== priceMtime) {
-      priceMtime = stamp.mtimeMs;
-      const raw = JSON.parse(readFileSync(PRICES_LOCAL_FILE, 'utf8'));
-      priceDoc = raw !== null && typeof raw === 'object' && raw.models !== null && typeof raw.models === 'object' ? raw : null;
+// <pricing-core> pure lookup + peak logic; check-pricing.cjs loads this block alone.
+const CATALOG_SUFFIXES = ['-high', '-low', '-fast', '-sg', '-256k', '-128k', '-1m', '-32k', '-200k', '-flex'];
+/** DeepSeek schedule of the official document; the fallback when no document is readable. */
+const DEFAULT_SCHEDULE = {
+  timeZone: 'UTC',
+  holidayZone: 'UTC',
+  days: [1, 2, 3, 4, 5],
+  windows: [[60, 240], [360, 600]],
+  holidays: []
+};
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const clockFormatters = new Map();
+
+/** Bare lookup key of a model id: lowercase, provider prefix dropped. */
+function bareModelId(modelId) {
+  const raw = String(modelId === null || modelId === undefined ? '' : modelId).trim().toLowerCase();
+  if (raw === '') return null;
+  return raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw;
+}
+
+/** Minutes since midnight of an HH:MM clock, or null. */
+function clockMinutes(text) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(text === null || text === undefined ? '' : text));
+  if (match === null) return null;
+  const minutes = Number(match[1]) * 60 + Number(match[2]);
+  return minutes >= 0 && minutes < 1440 ? minutes : null;
+}
+
+/** Wall clock of one instant in a time zone: the official peak test needs the zone. */
+function clockAt(time, timeZone) {
+  let formatter = clockFormatters.get(timeZone);
+  if (formatter === undefined) {
+    try {
+      formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone, weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      });
+    } catch {
+      formatter = null;
     }
-  } catch {
-    priceDoc = null;
-    priceMtime = 0;
+    clockFormatters.set(timeZone, formatter);
   }
+  if (formatter === null) return null;
+  const parts = formatter.formatToParts(new Date(time));
+  const field = (type) => {
+    const found = parts.find((part) => part.type === type);
+    return found === undefined ? '' : found.value;
+  };
+  const weekday = WEEKDAYS.indexOf(field('weekday'));
+  if (weekday < 0) return null;
+  const date = field('year') + '-' + field('month') + '-' + field('day');
+  return { weekday, date, minutes: Number(field('hour')) * 60 + Number(field('minute')) };
 }
-/** CNY rate tiers (offPeak/peak) of a model, or null when unpriced. */
-function rateFor(model) {
-  if (priceDoc === null) return null;
-  const name = String(model).toLowerCase();
-  const entry = priceDoc.models[name === 'deepseek-flash' ? 'deepseek' : name];
-  const cny = entry !== null && typeof entry === 'object' ? entry.CNY : null;
-  return cny !== null && typeof cny === 'object' && cny.offPeak !== null && typeof cny.offPeak === 'object' && cny.peak !== null && typeof cny.peak === 'object' ? cny : null;
+
+/** Official peak test: a peak weekday inside one peak window, public holidays off-peak. */
+function isPeak(time, schedule) {
+  const clock = clockAt(time, schedule.timeZone);
+  if (clock === null || !schedule.days.includes(clock.weekday)) return false;
+  const holiday = clockAt(time, schedule.holidayZone);
+  if (holiday !== null && schedule.holidays.includes(holiday.date)) return false;
+  return schedule.windows.some(([start, end]) => clock.minutes >= start && clock.minutes < end);
 }
-let peakSchedule = { days: [1, 2, 3, 4, 5], windows: [[60, 240], [360, 600]], holidays: new Set() };
-function loadPeakSchedule() {
-  try {
-    const raw = JSON.parse(readFileSync(PEAKRATE_CACHE_FILE, 'utf8'));
-    const profile = (raw !== null && raw.document !== null && Array.isArray(raw.document.profiles) ? raw.document.profiles : []).find((entry) => entry !== null && entry.id === 'deepseek-v4');
-    const schedule = profile !== null && profile !== void 0 ? profile.schedule : null;
-    if (schedule !== null && typeof schedule === 'object' && schedule.timeZone === 'UTC') {
-      peakSchedule = {
-        days: Array.isArray(schedule.peakDays) ? schedule.peakDays : [1, 2, 3, 4, 5],
-        windows: (Array.isArray(schedule.peakWindows) ? schedule.peakWindows : [])
-          .map((win) => [
-            Number(String(win.start).slice(0, 2)) * 60 + Number(String(win.start).slice(3, 5)),
-            Number(String(win.end).slice(0, 2)) * 60 + Number(String(win.end).slice(3, 5))
-          ])
-          .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a),
-        holidays: new Set(Array.isArray(schedule.publicHolidayDates) ? schedule.publicHolidayDates : [])
-      };
-    }
-  } catch {
-    // keep the default schedule
+
+/** One cacheMiss/cacheHit/output rate tier (CNY per million tokens), or null. */
+function asTier(value) {
+  if (value === null || typeof value !== 'object') return null;
+  const cacheHit = Number(value.cacheHit);
+  const cacheMiss = Number(value.cacheMiss);
+  const output = Number(value.output);
+  if (![cacheHit, cacheMiss, output].every((rate) => Number.isFinite(rate) && rate >= 0)) return null;
+  return { cacheHit, cacheMiss, output };
+}
+
+/**
+ * CNY tiers of one price entry: the official { CNY: { offPeak, peak } } shape, or a
+ * flat { CNY: { cacheMiss, cacheHit, output } } row for a hand-written override
+ * (the flat form bills peak at the same rate).
+ */
+function cnyTiers(value) {
+  if (value === null || typeof value !== 'object') return null;
+  const cny = value.CNY !== null && typeof value.CNY === 'object' ? value.CNY : value;
+  const flat = asTier(cny);
+  if (flat !== null) return { offPeak: flat, peak: flat };
+  const offPeak = asTier(cny.offPeak);
+  if (offPeak === null) return null;
+  return { offPeak, peak: asTier(cny.peak) ?? offPeak };
+}
+
+/**
+ * Published catalog line (cacheMiss cacheHit output) as flat CNY tiers, scaled by
+ * the multiplier the caller's catalog carries: usdToCny for the USD one, 1 for catalogCny.
+ */
+function catalogTiers(line, multiplier) {
+  const parts = String(line === null || line === undefined ? '' : line).trim().split(/\s+/).map(Number);
+  if (parts.length !== 3 || !parts.every((rate) => Number.isFinite(rate) && rate >= 0)) return null;
+  if (parts[0] === 0 && parts[2] === 0) return null;
+  const tier = { cacheMiss: parts[0] * multiplier, cacheHit: parts[1] * multiplier, output: parts[2] * multiplier };
+  return { offPeak: tier, peak: tier };
+}
+
+/** Official peak schedule of a document, or null when it carries none this build reads. */
+function scheduleOf(document) {
+  const raw = document !== null && typeof document === 'object' ? document.schedule : null;
+  if (raw === null || typeof raw !== 'object' || typeof raw.timeZone !== 'string' || raw.timeZone === '') return null;
+  const days = (Array.isArray(raw.peakDays) ? raw.peakDays : []).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+  const windows = (Array.isArray(raw.peakWindows) ? raw.peakWindows : [])
+    .map((win) => {
+      const source = win !== null && typeof win === 'object' ? win : {};
+      return [clockMinutes(source.start), clockMinutes(source.end)];
+    })
+    .filter((entry) => entry[0] !== null && entry[1] !== null && entry[1] > entry[0]);
+  if (days.length === 0 || windows.length === 0) return null;
+  return {
+    timeZone: raw.timeZone,
+    holidayZone: typeof raw.holidayZone === 'string' && raw.holidayZone !== '' ? raw.holidayZone : raw.timeZone,
+    days,
+    windows,
+    holidays: (Array.isArray(raw.holidays) ? raw.holidays : []).filter((day) => typeof day === 'string')
+  };
+}
+
+/** Alias target of a bare id: a local override first, then the document. */
+function targetFor(tables, bare) {
+  return tables.aliases[bare] ?? tables.documentAliases[bare] ?? null;
+}
+
+/** CNY tiers of one model under the whole chain, or null when unpriced. */
+function ratesFor(tables, modelId) {
+  const bare = bareModelId(modelId);
+  if (bare === null) return null;
+  for (const candidate of [bare, targetFor(tables, bare)]) {
+    if (typeof candidate !== 'string') continue;
+    const local = cnyTiers(tables.models[candidate]);
+    if (local !== null) return local;
+    const official = cnyTiers(tables.documentModels[candidate]);
+    if (official !== null) return official;
   }
+  const ids = [targetFor(tables, bare), bare];
+  for (const suffix of CATALOG_SUFFIXES) {
+    if (bare.endsWith(suffix) && bare.length > suffix.length) ids.push(bare.slice(0, -suffix.length));
+  }
+  for (const candidate of ids) {
+    if (typeof candidate !== 'string') continue;
+    const published = tables.catalogCny[candidate];
+    const line = published ?? tables.catalog[candidate];
+    if (line === undefined) continue;
+    const tiers = catalogTiers(line, published === undefined ? tables.usdToCny : 1);
+    if (tiers !== null) return tiers;
+  }
+  return null;
 }
-function isPeak(time) {
-  const date = new Date(time);
-  if (!peakSchedule.days.includes(date.getUTCDay())) return false;
-  const ymd = date.getUTCFullYear() + '-' + pad2(date.getUTCMonth() + 1) + '-' + pad2(date.getUTCDate());
-  if (peakSchedule.holidays.has(ymd)) return false;
-  const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
-  return peakSchedule.windows.some(([start, end]) => minutes >= start && minutes < end);
-}
-/** CNY cost of one event under the given peak flag. */
-function costOf(model, input, output, cache, peak) {
-  const rate = rateFor(model);
-  if (rate === null) return { input: 0, output: 0, cache: 0, total: 0 };
-  const tier = peak ? rate.peak : rate.offPeak;
-  const inputCost = (input / 1e6) * tier.cacheMiss;
-  const cacheCost = (cache / 1e6) * tier.cacheHit;
-  const outputCost = (output / 1e6) * tier.output;
+
+/** CNY cost of one event: input at cache-miss, cache reads and writes at cache-hit. */
+function costOf(tables, model, usage, peak) {
+  const tiers = ratesFor(tables, model);
+  if (tiers === null) return { input: 0, output: 0, cache: 0, total: 0 };
+  const tier = peak ? tiers.peak : tiers.offPeak;
+  const inputCost = (usage.input / 1e6) * tier.cacheMiss;
+  const cacheCost = ((usage.cacheRead + usage.cacheWrite) / 1e6) * tier.cacheHit;
+  const outputCost = (usage.output / 1e6) * tier.output;
   return { input: inputCost, output: outputCost, cache: cacheCost, total: inputCost + cacheCost + outputCost };
 }
+// </pricing-core>
+
+// ── Price tables (I/O) ─────────────────────────────────────────────────────
+const DSH_ROOT = process.env.DSH_HOME !== undefined && process.env.DSH_HOME !== '' ? process.env.DSH_HOME : join(homedir(), '.dsh');
+const CACHE_PRICES_FILE = join(DSH_ROOT, 'cache', 'dsh-claude-style', 'prices.json');
+const PROFILES_ROOT = join(DSH_ROOT, 'profiles');
+/** Overrides shipped with this plugin: this host's provider model ids -> official rates. */
+const OVERRIDES_FILE = fileURLToPath(new URL('./prices.overrides.json', import.meta.url));
+/** User overrides, applied last; the dsh-claude-style path is the legacy one. */
+const LOCAL_PRICES_FILES = [
+  join(DSH_ROOT, 'dsh-token-cost', 'prices.local.json'),
+  join(DSH_ROOT, 'dsh-claude-style', 'prices.local.json')
+];
+
+let tables = { loaded: false };
+let tablesSignature = null;
+let missingPricesReported = false;
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** The document inside a prices.json snapshot, unwrapping the cache its fetchedAt envelope. */
+function documentOf(raw) {
+  const candidate = raw !== null && typeof raw === 'object' && raw.document !== null && typeof raw.document === 'object' ? raw.document : raw;
+  const models = candidate !== null && typeof candidate === 'object' ? candidate.models : null;
+  return models !== null && typeof models === 'object' && Object.keys(models).length > 0 ? candidate : null;
+}
+
+/** Shipped official snapshots: the sibling package, plus every profile's copy. */
+function shippedPricesFiles() {
+  const files = [];
+  try {
+    files.push(createRequire(import.meta.url).resolve('dsh-claude-style/lib/prices.json'));
+  } catch {
+    // Not a resolvable sibling: this checkout is loaded through a symlink.
+  }
+  try {
+    for (const entry of readdirSync(PROFILES_ROOT, { withFileTypes: true })) {
+      if (entry.isDirectory()) files.push(join(PROFILES_ROOT, entry.name, 'node_modules', 'dsh-claude-style', 'lib', 'prices.json'));
+    }
+  } catch {
+    // No profiles directory: the cache snapshot is then the only official source.
+  }
+  return files;
+}
+
+function lowerKeys(value) {
+  const out = {};
+  if (value !== null && typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value)) out[String(key).trim().toLowerCase()] = entry;
+  }
+  return out;
+}
+
+/**
+ * (Re)build the lookup tables from the official snapshots and every override file,
+ * but only when one of them changed. Missing files are skipped, so a machine
+ * without dsh-claude-style still bills whatever the overrides price.
+ */
+function loadTables(ctx) {
+  const officialFiles = [CACHE_PRICES_FILE, ...shippedPricesFiles()];
+  const overrideFiles = [OVERRIDES_FILE, ...LOCAL_PRICES_FILES];
+  let signature = '';
+  for (const file of [...officialFiles, ...overrideFiles]) {
+    let stamp = '-';
+    try {
+      stamp = String(statSync(file).mtimeMs);
+    } catch {
+      // Missing: a later appearance changes the signature.
+    }
+    signature += file + ':' + stamp + '|';
+  }
+  if (signature === tablesSignature) return;
+  tablesSignature = signature;
+  let document = null;
+  for (const file of officialFiles) {
+    const candidate = documentOf(readJson(file));
+    if (candidate === null) continue;
+    if (document === null || String(candidate.updatedAt ?? '') > String(document.updatedAt ?? '')) document = candidate;
+  }
+  const models = {};
+  const aliases = {};
+  for (const file of overrideFiles) {
+    const raw = readJson(file);
+    if (raw === null || typeof raw !== 'object') continue;
+    Object.assign(models, lowerKeys(raw.models));
+    Object.assign(aliases, lowerKeys(raw.aliases));
+  }
+  tables = {
+    loaded: true,
+    models,
+    aliases,
+    documentModels: lowerKeys(document === null ? null : document.models),
+    documentAliases: lowerKeys(document === null ? null : document.aliases),
+    catalog: lowerKeys(document === null ? null : document.catalog),
+    catalogCny: lowerKeys(document === null ? null : document.catalogCny),
+    usdToCny: document !== null && Number.isFinite(Number(document.usdToCny)) && Number(document.usdToCny) > 0 ? Number(document.usdToCny) : 7.2,
+    schedule: (document === null ? null : scheduleOf(document)) ?? DEFAULT_SCHEDULE
+  };
+  if (document === null && !missingPricesReported) {
+    missingPricesReported = true;
+    const warn = ctx !== null && ctx !== undefined && ctx.logger !== null && ctx.logger !== undefined ? ctx.logger.warn : null;
+    if (typeof warn === 'function') warn.call(ctx.logger, 'dsh-token-stats: no official price document found (profile dsh-claude-style/lib/prices.json or $DSH_HOME/cache/dsh-claude-style/prices.json); only prices.overrides.json rows are billed');
+  }
+}
+
 /** Add one event's CNY cost (and the call count) to a cost ledger bucket. */
 function addCost(bucket, cost, peak) {
   bucket.input += cost.input;
@@ -229,8 +443,7 @@ export function apply(ctx) {
   for (let hour = 0; hour < 24; hour += 1) allSlotsC.push(makeBucket());
   const allHalfSlotsC = [];
   for (let slot = 0; slot < 48; slot += 1) allHalfSlotsC.push(emptyBucket());
-  loadPrices();
-  loadPeakSchedule();
+  loadTables(ctx);
 
   let reading = false;
   let lastRefresh = 0;
@@ -256,6 +469,7 @@ export function apply(ctx) {
     const output = positive(usage.outputTokens);
     // deepseek-flash reports prompt-cache reads separately; they count toward total.
     const cache = positive(usage.cacheReadTokens);
+    const cacheWrite = positive(usage.cacheWriteTokens);
     const total = positive(usage.totalTokens) || input + output + cache;
     if (input === 0 && output === 0 && total === 0 && cache === 0) return;
     const time = typeof event.time === 'number' ? event.time : Date.now();
@@ -272,8 +486,8 @@ export function apply(ctx) {
     bucket.total += total;
     bucket.calls += 1;
     const model = modelOf(event);
-    const peak = isPeak(time);
-    const cost = costOf(model, input, output, cache, peak);
+    const peak = isPeak(time, tables.schedule);
+    const cost = costOf(tables, model, { input, output, cacheRead: cache, cacheWrite }, peak);
     const modelBucket = bucket.models.get(model) ?? emptyBucket();
     modelBucket.input += input;
     modelBucket.output += output;
@@ -445,7 +659,7 @@ export function apply(ctx) {
   }
 
   async function collect() {
-    loadPrices();
+    loadTables(ctx);
     // List the corpus first: the queue only holds what has already been discovered,
     // so a session picked up from the live feed must not starve the backlog.
     if (!reading && Date.now() - lastRefresh >= REFRESH_INTERVAL_MS) await refresh();

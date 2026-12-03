@@ -1,6 +1,7 @@
 # dsh-token-use · DSH Token 用量面板
 
-DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.0.0**，在设置里新增一个「Token 用量」面板：
+DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.1.0**，在设置里新增一个「Token 用量」面板：
+**按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 **按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 
 数据全部来自**本机 DSH 的会话日志**，不联网、不上传、不依赖任何外部服务。
@@ -13,13 +14,46 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.0.0**，在设置�
 |---|---|
 | 顶部统计卡 | 近 7 天 / 单日最多 / 单日最少 / 全部时间 / 日均（全部时间 {days} 天）共 5 张卡（「今日」「调用次数」已移除） |
 | 近 7 天 | 每天一根柱（最近 7 天，本地时区），可点开看当天各模型的拆分 |
-| 费用 | 「Token 用量」卡片内部的第二个分段（`[Token 用量 | 费用]`，同一组件、同布局），数值按模型牌价折算成 CNY。host 端 `impl.js` 读 `~/.dsh/dsh-claude-style/prices.local.json`（每百万 token 费率，CNY，含高峰/平峰；文件改动自动重读）并按 peakrate 缓存的 DeepSeek 时刻表（UTC 周一~五 01–04、06–10 为高峰 ×2，周末与中国节假日为平峰；缓存缺失时用同款默认值）逐事件计费；summary 带 `cost` 字段（与 token 账本同结构，calls 保留原值）。client 端用 `FmtContext` 在两种模式间切换 `formatTokens`/`formatCny`。价格表里没有的模型计 ¥0。统计口径与官方账单对齐：除 `assistant/message` 外还计入 `compaction/summary`（上下文压缩旁路调用，自带 model+usage）；自动标题调用（`session/title-llm-request`）响应不落日志、无法计入，单日偏差 ≤¥0.01 |
+| 费用 | 「Token 用量」卡片内部的第二个分段（`[Token 用量 | 费用]`，同一组件、同布局），数值按**官方牌价**折算成 CNY：host 端 `impl.js` 读官方价格文档（随包快照 `<profile>/node_modules/dsh-claude-style/lib/prices.json` 与每日刷新的 `~/.dsh/cache/dsh-claude-style/prices.json`，取 `updatedAt` 较新的那份），按官方链路查价：模型 id（去 provider 前缀、转小写）→ `aliases` 别名 → `catalogCny`（CNY/百万）→ `catalog`（USD/百万 × `usdToCny`），含官方那套 `-high/-flex/-256k` 后缀剥离；高峰/平峰只按文档自带的 `schedule`（UTC 周一~五 01–04、06–10 为高峰，周末与中国节假日为平峰）判定。输入走 cacheMiss、缓存读/写走 cacheHit、输出走 output，逐事件累加。本机 provider 的模型名（csu 的 `DeepSeek`/`Qwen` 等）由随仓库的 `prices.overrides.json` 映射到官方 id 或直接给一条 CNY 费率，本机私有覆盖写 `~/.dsh/dsh-token-cost/prices.local.json`（优先级最高；旧路径 `~/.dsh/dsh-claude-style/prices.local.json` 仍兼容）。summary 带 `cost` 字段（与 token 账本同结构，calls 保留原值）；client 端用 `FmtContext` 在两种模式间切换 `formatTokens`/`formatCny`。没命中任何价目的模型计 ¥0，`node check-pricing.cjs` 会列出本机每个模型解析到的费率。统计口径与官方账单对齐：除 `assistant/message` 外还计入 `compaction/summary`（上下文压缩旁路调用，自带 model+usage）；自动标题调用（`session/title-llm-request`）响应不落日志、无法计入，单日偏差 ≤¥0.01 |
 | 今日半小时 | 今天 0:00–23:30 共 48 个半小时时段的分布。折线图独占一整行（品牌色总量线 + 各模型线（今日有记录的模型按量取前 7）、红色虚线 = 全部时间同时段半小时日均、峰值时段标注），下方「各时段 × 模型」表（按小时口径）另占一整行；另有「一天中各小时的累计」（hourOfDayAll）与半小时版（halfOfDayAll） |
 | 全时段 | 从第一份日志到现在的总计，以及**按模型**的排行榜（allTimeByModel） |
 | 日均 | **全部时间 token 总量 ÷ 覆盖天数**：分母是「首份日志当天 → 今天（含）」的日历天数 `daysCovered`，与「一天中各小时」卡片同一口径；每日柱状图有两条虚线：红色 = **全部时间日均**（同一口径），紫色 = **近 7 天日均**（7 根柱子的均值）；两者数值几乎相同（历史不足一周）时只画红色一条 |
 | 状态行 | 已折叠会话数、待读队列、无法读取的日志数、扫描中/已完成、更新时间、时区 |
 
 `allSince` 是第一份日志的时间戳，面板据此显示「统计起点」，并据此算出 `daysCovered`（`allSince` 未知时按 1 天处理，所以刚启动、还在补扫历史日志时日均会偏大，状态行显示「扫描中」）。
+
+## 计费（CNY）怎么算
+
+价目来自**官方价格文档**，不硬编码在本仓库里（所以换机器不会丢）：
+
+| 来源 | 路径 | 说明 |
+|---|---|---|
+| 随包快照 | `<profile>/node_modules/dsh-claude-style/lib/prices.json` | dsh-claude-style 自带的上游快照 |
+| 每日刷新 | `~/.dsh/cache/dsh-claude-style/prices.json` | 上游定时拉取，`source` 字段写明出处 |
+| 本仓库映射 | `prices.overrides.json` | 把本机 provider 的模型名指到官方 id，或直接写一条 CNY 费率 |
+| 本机私有覆盖 | `~/.dsh/dsh-token-cost/prices.local.json` | 优先级最高，不进仓库 |
+| 兼容旧路径 | `~/.dsh/dsh-claude-style/prices.local.json` | 仍然读，但不再需要谁去生成它 |
+
+官方快照之间取 `updatedAt` 较新的一份；查价链路与官方实现一致（见上表「费用」一行的说明）。
+命中 `models` 的模型按文档 `schedule` 分高峰/平峰；只命中 `catalog` 的模型按同一个价（无峰谷）。
+
+`prices.overrides.json` 两种写法（可混用）：
+
+```json
+{
+  "aliases": { "deepseek": "deepseek-v4-pro", "qwen3.8-27b": "qwen-3.8-27b" },
+  "models": { "qwen": { "CNY": { "cacheMiss": 2.5, "cacheHit": 0.25, "output": 10 } } }
+}
+```
+
+`cacheMiss` = 输入、`cacheHit` = 缓存读/写、`output` = 输出，单位元/百万 token；
+要峰谷就写成官方的 `{ "CNY": { "offPeak": {…}, "peak": {…} } }`。
+
+自检：`node check-pricing.cjs` —— 先用内置固定文档断言查价与峰谷逻辑，再打印本机
+`deepseek-flash / DeepSeek / Qwen / GLM / Qwen3.8-27B / neohorse-1-4B` 各自解析到的费率（未计价显示 unpriced）。
+
+**费用全是 ¥0 时**：跑一次 `node check-pricing.cjs`。没有 `official document updatedAt …` 就是官方文档没读到（dsh-claude-style 是否装了 / 缓存是否还在）；
+有文档但某模型 unpriced，就在 `prices.overrides.json` 里给它加 `aliases` 或一条费率行，重载插件生效。
 
 ## 数据从哪来
 
@@ -62,9 +96,11 @@ package.json        name=@local/dsh-token-stats，dsh.client = { platform: 'web'
 cordis.patch.yml    Loader 补丁：insert 一条 id=dsh-token-stats 的 bundle
 host.js             入口 shim，静态导出 inject = ['sessionQuery','connection','webServer']；
                     用 `./impl.js?v=Date.now()` 动态 import —— 让"原地改代码"能在重新激活时生效
-impl.js             Host 半边：读日志、折叠、聚合、注册 Fetch 路由（约 470 行）
+impl.js             Host 半边：读日志、折叠、聚合、注册 Fetch 路由、按官方价目算费用（约 870 行）
 client.js           Client 半边：设置页里的面板与图表（约 1370 行）
 locale/{zh,en}.json 面板文案
+prices.overrides.json 本机模型名 → 官方价目的映射（随仓库走，见「计费」一节）
+check-pricing.cjs 计费自检：node check-pricing.cjs
 icon.svg            侧栏图标
 ```
 

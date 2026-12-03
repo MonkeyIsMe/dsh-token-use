@@ -152,6 +152,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'stat.all': '全部时间',
 			'card.alltime': '总览（全部时间）',
 			'card.alltime.note': '自 {since} 起 · {sessions} 个会话 · 累计 {total} tokens',
+			'card.alltime.note.cost': '自 {since} 起 · {sessions} 个会话 · 累计 {total}',
 			'table.alltime.caption': '全部时间按模型明细',
 			'row.total': '合计',
 			'empty.alltime': '还没有任何模型用量记录。',
@@ -234,6 +235,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'avg.label': 'Daily average ({days}-day span)',
 			'avg.week.label': '7-day avg',
 			'card.alltime.note': 'since {since} · {sessions} sessions · {total} tokens in total',
+			'card.alltime.note.cost': 'since {since} · {sessions} sessions · {total} in total',
 			'table.alltime.caption': 'Per-model breakdown (all time)',
 			'row.total': 'Total',
 			'empty.alltime': 'No model usage recorded yet.',
@@ -1318,7 +1320,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				h('div', { key: 'overview', className: 'dtu-card dtu-card-center' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
 						h('div', { key: 'title', className: 'dtu-card-title' }, t('card.alltime')),
-						h('div', { key: 'note', className: 'dtu-note' }, allSince > 0 ? t('card.alltime.note', {
+						h('div', { key: 'note', className: 'dtu-note' }, allSince > 0 ? t(mode === 'cost' ? 'card.alltime.note.cost' : 'card.alltime.note', {
 							since: fmtDate(allSince),
 							sessions: Number(data.sessions) || 0,
 							total: fmt(allTime.total)

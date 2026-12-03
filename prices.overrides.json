@@ -1,0 +1,13 @@
+{
+  "_readme": "本机 provider 模型名 → 官方价目的映射。aliases 把本地模型 id 指向官方 models/catalog 里的 id；models 可写一条 CNY 费率（cacheMiss=输入、cacheHit=缓存读/写、output=输出，单位：元/百万 token）。更高的优先级：$DSH_HOME/dsh-token-cost/prices.local.json（本机私有，不随仓库走）。",
+  "aliases": {
+    "deepseek": "deepseek-v4-pro",
+    "qwen3.8-27b": "qwen-3.8-27b"
+  },
+  "models": {
+    "qwen": {
+      "_source": "dsh-claude-style 皮肤 billingTable 里的 Qwen|2.5|0.25|10 行",
+      "CNY": { "cacheMiss": 2.5, "cacheHit": 0.25, "output": 10 }
+    }
+  }
+}

@@ -46,6 +46,7 @@
 - [ ] 近 7 天柱状图有数据；点某天能看到该天各模型的拆分。
 - [ ] 「全时段按模型」列表非空，且第一行的 total 是最大值（降序）。
 - [ ] 状态行 `unreadable = 0`、`problem = null`、`scanning` 最终变 false。
+- [ ] 「费用」分段总额 > 0，且 `node check-pricing.cjs` 里本机在用的模型都不是 unpriced。
 - [ ] DevTools 里 `POST /api/dsh-token-usage/summary` 返回 200，body 形如 `{ok:true,value:{...}}`。
 
 ## 五、排障对照
@@ -56,9 +57,21 @@
 | HTTP 500 + `token-usage/failed` | 读日志抛错 | 看 `error.message` 里的原始异常 |
 | `sessions = 0` 但有日志 | 日志版本不是 v4 | 确认那台机器的 `session.v4.jsonl.zstd` 存在 |
 | 数字一直不涨 | 新的 `session/event` 没触发 | 确认 Host 是同一个进程；重载一次让 live 订阅重建 |
+| 费用全是 ¥0 | 官方价目没读到，或模型没命中价目 | 跑 `node check-pricing.cjs`：先看有没有 `official document updatedAt …`，再给 unpriced 的模型在 `prices.overrides.json` 里加 `aliases` 或一条 CNY 费率 |
 | 改了 `impl.js` 没生效 | Node 的 ESM 模块缓存 | 重新安装/重新激活（`host.js` 的 `?v=` 时间戳就是为这个加的） |
+| 费用模式里图表标题仍写「token 用量」 | 费用分段复用 token 模式的图表组件，标题文案未随模式切换 | 已知文案瑕疵，不影响数值 |
 
-## 六、源码里已标注的两个"别踩"点（照抄即可）
+## 七、计费（CNY）从哪来
+
+不用搬任何数据：费率来自**那台机器自己的 dsh-claude-style 官方价目**（随包 `lib/prices.json` + 每日刷新的
+`~/.dsh/cache/dsh-claude-style/prices.json`，取 `updatedAt` 新的），本仓库只带一份**模型名映射** `prices.overrides.json`。
+
+- 新机器上 provider 的模型名若和这台不一样，改 `prices.overrides.json`：`aliases` 指到官方 id，或在 `models` 里写一条 CNY 费率。
+- 那台机器没装 dsh-claude-style（没有官方文档）时，只有 `prices.overrides.json` 里的费率行能计价，其余模型计 ¥0，Host 日志会有一条 warn。
+- 自检：`node check-pricing.cjs`（断言 + 打印本机各模型解析到的费率）。
+- 私有费率（不想进仓库的）写 `~/.dsh/dsh-token-cost/prices.local.json`，优先级最高。
+
+## 六、源码里已标注
 
 1. `ctx.connection.rpc.handle` 在这个构建上**不可用**：它内部把 `owner.webServer` 交给一个
    任何 `inject` 都满足不了的 owner，实测 root / scoped 两种注册都抛

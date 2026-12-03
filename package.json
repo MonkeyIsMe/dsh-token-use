@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-token-stats",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Token usage charts (per day, per hour) plus an all-time per-model overview, from local session logs.",
   "type": "module",
@@ -15,6 +15,7 @@
     "impl.js",
     "client.js",
     "cordis.patch.yml",
+    "prices.overrides.json",
     "locale/*.json",
     "icon.svg"
   ],
