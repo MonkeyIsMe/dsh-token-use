@@ -64,6 +64,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-card-title{font-size:13px;line-height:20px;font-weight:600}',
 			'.dtu-svg{display:block;width:100%;height:auto}',
 		'.dtu-chart{position:relative}',
+			'.dtu-chart-fill{flex:1 1 auto;min-height:0}',
+			'.dtu-chart-fill>.dtu-svg{height:100%}',
+			'.dtu-root>.dtu-card:nth-child(4)>.dtu-chartcol{flex:1 1 auto;min-height:0}',
 		'.dtu-chartcol{display:flex;flex-direction:column;gap:8px}',
 			'.dtu-scrollx{overflow-x:auto;min-width:0}',
 			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:12px}',
@@ -346,8 +349,26 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const rows = props.rows;
 			const t = props.t;
 			const [hover, setHover] = React.useState(null);
+			const fill = props.fill === true;
+			const boxRef = React.useRef(null);
+			const [box, setBox] = React.useState(null);
+			// Fill mode: this card is as tall as the right-hand column, so the chart measures
+			// the height left for it and re-derives its viewBox at the same px-per-unit scale
+			// (uniform scale: text never stretches, the height:100% svg never feeds back).
+			React.useEffect(() => {
+				if (!fill) return void 0;
+				const el = boxRef.current;
+				if (el === null || typeof ResizeObserver === 'undefined') return void 0;
+				const read = () => setBox({ w: el.clientWidth, h: el.clientHeight });
+				read();
+				const ro = new ResizeObserver(read);
+				ro.observe(el);
+				return () => ro.disconnect();
+			}, [fill]);
 			const width = CHART_WIDTH;
-			const height = 210;
+			const height = fill && box !== null && box.h > 60 && box.w > 0
+				? Math.max(210, Math.round(width * box.h / box.w))
+				: 210;
 			const padLeft = 52;
 			const padRight = 16;
 			const padTop = 46;
@@ -500,7 +521,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					tipRow('calls', t('col.calls'), String(row.calls))
 				]);
 			}
-			return h('div', { className: 'dtu-chart' }, [svg, tip]);
+			return h('div', { className: fill ? 'dtu-chart dtu-chart-fill' : 'dtu-chart', ref: fill ? boxRef : void 0 }, [svg, tip]);
 		}
 
 		/** Multi-series line chart over the 24 slots of a day: one colored line per series. */
@@ -1298,6 +1319,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							key: 'chart',
 							tierScale: dayTierScale,
 							rows: dayRows,
+							fill: true,
 							labels: dayTicks,
 							average: allDailyAverage,
 							averageLabel: t('avg.label', { days: daysCovered }),
