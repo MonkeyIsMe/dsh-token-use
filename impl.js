@@ -29,8 +29,8 @@ const NEXT_BATCH = 24;
 const TIME_BUDGET_MS = 2_000;
 /** Minimum spacing between corpus listings. */
 const REFRESH_INTERVAL_MS = 15_000;
-/** Retained hour buckets per session. */
-const MAX_BUCKETS_PER_SESSION = 24 * (WINDOW_DAYS + 2);
+/** Retained 30-minute buckets per session. */
+const MAX_BUCKETS_PER_SESSION = 48 * (WINDOW_DAYS + 2);
 
 // `sessionQuery` reads the persisted corpus for the cold backlog; `connection` carries
 // the exact Fetch-route registry that publishes the summary under /api.
@@ -46,10 +46,10 @@ function dayKey(time) {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
-/** Local-time `YYYY-MM-DDTHH` bucket key of an epoch-millisecond instant. */
-function hourKey(time) {
+/** Local-time `YYYY-MM-DDTHH:MM` bucket key (MM is 00 or 30) of an epoch-millisecond instant. */
+function slotKey(time) {
   const date = new Date(time);
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}`;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${date.getMinutes() >= 30 ? '30' : '00'}`;
 }
 
 /** Start of the local day containing `time`. */
@@ -216,6 +216,9 @@ export function apply(ctx) {
   /** All-time per-hour-of-day ledger with per-model detail (the by-slot overview card). */
   const allSlots = [];
   for (let hour = 0; hour < 24; hour += 1) allSlots.push(makeBucket());
+  /** All-time per-30-min-of-day ledgers, counters only: the today chart's compare line. */
+  const allHalfSlots = [];
+  for (let slot = 0; slot < 48; slot += 1) allHalfSlots.push(emptyBucket());
   /** Earliest folded event time, so the overview can say "since" when. */
   let firstTime = Infinity;
   /** Cost (CNY) ledgers: same shapes as the token ledgers, filled by fold(). */
@@ -224,6 +227,8 @@ export function apply(ctx) {
   const allDaysC = new Map();
   const allSlotsC = [];
   for (let hour = 0; hour < 24; hour += 1) allSlotsC.push(makeBucket());
+  const allHalfSlotsC = [];
+  for (let slot = 0; slot < 48; slot += 1) allHalfSlotsC.push(emptyBucket());
   loadPrices();
   loadPeakSchedule();
 
@@ -254,7 +259,7 @@ export function apply(ctx) {
     const total = positive(usage.totalTokens) || input + output + cache;
     if (input === 0 && output === 0 && total === 0 && cache === 0) return;
     const time = typeof event.time === 'number' ? event.time : Date.now();
-    const key = hourKey(time);
+    const key = slotKey(time);
     let buckets = totals.get(sessionId);
     if (buckets === void 0) {
       buckets = new Map();
@@ -315,7 +320,8 @@ export function apply(ctx) {
     addCost(allDayC, cost, peak);
     allDaysC.set(allDayKey, allDayC);
     // All-time per-hour-of-day ledger for the by-slot overview card.
-    const hod = allSlots[new Date(time).getHours()];
+    const slotDate = new Date(time);
+    const hod = allSlots[slotDate.getHours()];
     hod.input += input;
     hod.output += output;
     hod.cache += cache;
@@ -328,25 +334,35 @@ export function apply(ctx) {
     hodModel.total += total;
     hodModel.calls += 1;
     hod.models.set(model, hodModel);
-    const hodC = allSlotsC[new Date(time).getHours()];
+    const hodC = allSlotsC[slotDate.getHours()];
     addCost(hodC, cost, peak);
     const hodModelC = hodC.models.get(model) ?? emptyBucket();
     addCost(hodModelC, cost, peak);
     hodC.models.set(model, hodModelC);
+    // All-time per-30-min-of-day ledgers for the today chart's compare line.
+    const halfIndex = slotDate.getHours() * 2 + (slotDate.getMinutes() >= 30 ? 1 : 0);
+    const half = allHalfSlots[halfIndex];
+    half.input += input;
+    half.output += output;
+    half.cache += cache;
+    half.total += total;
+    half.calls += 1;
+    const halfC = allHalfSlotsC[halfIndex];
+    addCost(halfC, cost, peak);
     if (time < firstTime) firstTime = time;
     if (buckets.size > MAX_BUCKETS_PER_SESSION) {
       const start = startOfDay(time);
       for (const existing of [...buckets.keys()]) {
-        const hour = Date.parse(`${existing}:00:00`);
-        if (!Number.isFinite(hour) || hour < start - DAY_MS) buckets.delete(existing);
+        const bucketTime = Date.parse(existing);
+        if (!Number.isFinite(bucketTime) || bucketTime < start - DAY_MS) buckets.delete(existing);
       }
       while (buckets.size > MAX_BUCKETS_PER_SESSION) buckets.delete(buckets.keys().next().value);
     }
     if (bucketsC.size > MAX_BUCKETS_PER_SESSION) {
       const start = startOfDay(time);
       for (const existing of [...bucketsC.keys()]) {
-        const hour = Date.parse(`${existing}:00:00`);
-        if (!Number.isFinite(hour) || hour < start - DAY_MS) bucketsC.delete(existing);
+        const bucketTime = Date.parse(existing);
+        if (!Number.isFinite(bucketTime) || bucketTime < start - DAY_MS) bucketsC.delete(existing);
       }
       while (bucketsC.size > MAX_BUCKETS_PER_SESSION) bucketsC.delete(bucketsC.keys().next().value);
     }
@@ -437,21 +453,25 @@ export function apply(ctx) {
     firstRequest = false;
   }
 
-  /** Build the Client payload: seven day rows and today's twenty-four hour rows. */
+  /** Build the Client payload: seven day rows plus today's hour and 30-minute rows. */
   function aggregate(state) {
     const { days } = window();
     const start = Date.parse(`${days[0]}T00:00:00`);
     const dayTotals = new Map(days.map((key) => [key, emptyBucket()]));
     const hours = [];
     for (let hour = 0; hour < 24; hour += 1) hours.push({ hour, ...emptyBucket() });
+    const halfHours = [];
+    for (let slot = 0; slot < 48; slot += 1) halfHours.push({ slot, ...emptyBucket() });
     const todayKey = days[days.length - 1];
     let sessions = 0;
     const modelTotals = new Map();
     /** day key -> model -> counts, reporting window only. */
     const dayModels = new Map();
-    /** hour-of-day -> model -> counts, today only. */
+    /** hour-of-day and 30-min-of-day -> model -> counts, today only. */
     const hourModels = [];
     for (let hour = 0; hour < 24; hour += 1) hourModels.push(new Map());
+    const halfModels = [];
+    for (let slot = 0; slot < 48; slot += 1) halfModels.push(new Map());
     for (const buckets of state.totals.values()) {
       if (buckets.size > 0) sessions += 1;
       for (const [key, bucket] of buckets) {
@@ -466,8 +486,8 @@ export function apply(ctx) {
           rolled.peak += bucket.peak;
           rolled.offPeak += bucket.offPeak;
         }
-        const slotIndex = Number(key.slice(11, 13));
-        const isToday = day === todayKey && hours[slotIndex] !== void 0;
+        const slotIndex = Number(key.slice(11, 13)) * 2 + (key.slice(14, 16) === '30' ? 1 : 0);
+        const isToday = day === todayKey && halfHours[slotIndex] !== void 0;
         // Window-scoped model rollups: buckets outside the seven-day window are
         // excluded so byModel and week.total share one basis and shares sum to 100%.
         if (rolled !== void 0) {
@@ -496,23 +516,36 @@ export function apply(ctx) {
             dayModel.offPeak += modelBucket.offPeak;
             rolledModels.set(model, dayModel);
             if (isToday) {
-              const hourModel = hourModels[slotIndex].get(model) ?? emptyBucket();
+              const hourModel = hourModels[slotIndex >> 1].get(model) ?? emptyBucket();
               hourModel.input += modelBucket.input;
               hourModel.output += modelBucket.output;
               hourModel.cache += modelBucket.cache;
               hourModel.total += modelBucket.total;
               hourModel.calls += modelBucket.calls;
-              hourModels[slotIndex].set(model, hourModel);
+              hourModels[slotIndex >> 1].set(model, hourModel);
+              const halfModel = halfModels[slotIndex].get(model) ?? emptyBucket();
+              halfModel.input += modelBucket.input;
+              halfModel.output += modelBucket.output;
+              halfModel.cache += modelBucket.cache;
+              halfModel.total += modelBucket.total;
+              halfModel.calls += modelBucket.calls;
+              halfModels[slotIndex].set(model, halfModel);
             }
           }
         }
         if (!isToday) continue;
-        const slot = hours[Number(key.slice(11, 13))];
-        slot.input += bucket.input;
-        slot.output += bucket.output;
-        slot.cache += bucket.cache;
-        slot.total += bucket.total;
-        slot.calls += bucket.calls;
+        const hour = hours[slotIndex >> 1];
+        hour.input += bucket.input;
+        hour.output += bucket.output;
+        hour.cache += bucket.cache;
+        hour.total += bucket.total;
+        hour.calls += bucket.calls;
+        const halfSlot = halfHours[slotIndex];
+        halfSlot.input += bucket.input;
+        halfSlot.output += bucket.output;
+        halfSlot.cache += bucket.cache;
+        halfSlot.total += bucket.total;
+        halfSlot.calls += bucket.calls;
       }
     }
     const week = emptyBucket();
@@ -552,7 +585,9 @@ export function apply(ctx) {
       days: rows,
       allTimeDays,
       hours: hours.map((slot, index) => ({ ...slot, models: sortedModels(hourModels[index]) })),
+      halfHours: halfHours.map((slot, index) => ({ ...slot, models: sortedModels(halfModels[index]) })),
       hourOfDayAll: state.allSlots.map((slot, index) => ({ hour: index, ...slot, models: sortedModels(slot.models) })),
+      halfOfDayAll: state.allHalfSlots.map((slot, index) => ({ slot: index, ...slot })),
       today,
       week,
       byModel,
@@ -590,8 +625,8 @@ export function apply(ctx) {
     }
     try {
       await collect();
-      const tokenState = { totals, allModels, allDays, allSlots, firstTime };
-      const costState = { totals: totalsC, allModels: allModelsC, allDays: allDaysC, allSlots: allSlotsC, firstTime };
+      const tokenState = { totals, allModels, allDays, allSlots, allHalfSlots, firstTime };
+      const costState = { totals: totalsC, allModels: allModelsC, allDays: allDaysC, allSlots: allSlotsC, allHalfSlots: allHalfSlotsC, firstTime };
       return { ok: true, value: { ...aggregate(tokenState), cost: aggregate(costState) } };
     } catch (error) {
       return { ok: false, error: { code: 'token-usage/failed', message: describe(error) } };

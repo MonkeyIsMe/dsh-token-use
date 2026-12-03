@@ -33,6 +33,8 @@ const dayTierColor = (scale, value) => {
 	const index = dayTierIndex(scale, value);
 	return index < 0 ? 'var(--dsw-alias-brand-primary)' : TIER_COLORS[index];
 };
+/** Fixed palette for the per-model lines of the two line charts. */
+const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e6c35a', '#6ec6c9'];
 
 		const WEEKDAYS = ['dow.0', 'dow.1', 'dow.2', 'dow.3', 'dow.4', 'dow.5', 'dow.6'];
 
@@ -133,18 +135,15 @@ const dayTierColor = (scale, value) => {
 			'heading.cost': '费用',
 			subtitle: '统计本机所有会话日志中记录的 token 消耗（本地时区 {zone}）。',
 			'subtitle.cost': '按模型价格折算的花费（CNY，高峰/平峰费率）',
-			'stat.today': '今日',
 			'stat.week': '近 7 天',
 			'stat.average': '日均（全部时间 {days} 天）',
-			'stat.calls': '调用次数（近 7 天）',
 			'stat.maxday': '单日最多（全部时间）',
 			'stat.mindingay': '单日最少（全部时间）',
 			'detail.inOut': '输入 {input} · 输出 {output}',
 			'detail.inOutCache': '输入 {input} · 缓存 {cache} · 输出 {output}',
 			'col.cache': '缓存读取',
-			'average.detail': '平均每次 {value} tokens',
 			'card.day': '每日 token 用量（近 7 天）',
-			'card.hour': '今日每小时的 token 用量',
+			'card.hour': '今日 token 用量（半小时粒度）',
 			'card.model': '按模型（近 7 天）',
 			'table.model.caption': '按模型明细',
 			'col.model': '模型',
@@ -158,7 +157,6 @@ const dayTierColor = (scale, value) => {
 			'empty.alltime': '还没有任何模型用量记录。',
 			'card.day.note': '{from} 至 {to}',
 			'card.hour.matrix': '各时段 × 模型（合计）',
-			'legend.today': '今日',
 			'legend.hourCompare': '全部时间同时段日均',
 			'tip.compare': '同时段日均',
 			'card.day.matrix': '每日 × 模型（合计）',
@@ -172,9 +170,7 @@ const dayTierColor = (scale, value) => {
 			'avg.label': '日均（全部时间 {days} 天）',
 			'avg.week.label': '近 7 天日均',
 			'tip.day': '{date}（{dow}）：{total} tokens，输入 {input} / 输出 {output}，{calls} 次调用',
-			'tip.hour': '{hour}：{total} tokens，输入 {input} / 输出 {output}，{calls} 次调用',
 			'table.day.caption': '按天明细（点击行展开分模型用量）',
-			'table.hour.caption': '按小时明细（点击行展开分模型用量；仅列出有记录的时段）',
 			'col.date': '日期',
 			'col.hour': '时段',
 			'col.input': '输入',
@@ -191,7 +187,7 @@ const dayTierColor = (scale, value) => {
 			'state.stale': '刷新失败：{message}（显示上次结果）',
 			'state.updated': '更新于 {time} · 时区 {zone}',
 			'chart.day.aria': '近 7 天每日 token 用量柱状图：含全部时间与近 7 天两条日均参考线',
-			'chart.hour.aria': '今日每小时 token 用量折线图：含全部时间同时段日均对比线与峰值小时标注',
+			'chart.hour.aria': '今日每半小时 token 用量折线图：总量与各模型，含全部时间同时段半小时日均对比线与峰值时段标注',
 			'dow.0': '周日',
 			'dow.1': '周一',
 			'dow.2': '周二',
@@ -208,18 +204,15 @@ const dayTierColor = (scale, value) => {
 			heading: 'Token usage',
 			subtitle: 'Tokens recorded in every session log on this machine (local time zone {zone}).',
 			'subtitle.cost': 'Cost converted at model list rates (CNY, peak/off-peak)',
-			'stat.today': 'Today',
 			'stat.week': 'Last 7 days',
 			'stat.average': 'Daily average ({days}-day span)',
-			'stat.calls': 'Calls (7 days)',
 			'stat.maxday': 'Max single day (all time)',
 			'stat.mindingay': 'Min single day (all time)',
 			'detail.inOut': 'input {input} · output {output}',
 			'detail.inOutCache': 'input {input} · cache {cache} · output {output}',
 			'col.cache': 'Cache read',
-			'average.detail': '{value} tokens per call',
 			'card.day': 'Tokens per day (last 7 days)',
-			'card.hour': 'Tokens per hour (today)',
+			'card.hour': 'Token usage today (30-minute slots)',
 			'card.model': 'By model (last 7 days)',
 			'table.model.caption': 'Per-model breakdown',
 			'col.model': 'Model',
@@ -228,7 +221,6 @@ const dayTierColor = (scale, value) => {
 			'stat.all': 'All time',
 			'card.alltime': 'Overview (all time)',
 			'card.hour.matrix': 'By hour and model (total)',
-			'legend.today': 'Today',
 			'legend.hourCompare': 'All-time average per hour',
 			'tip.compare': 'Hourly avg (all time)',
 			'card.day.matrix': 'By day and model (total)',
@@ -247,9 +239,7 @@ const dayTierColor = (scale, value) => {
 			'empty.alltime': 'No model usage recorded yet.',
 			'card.day.note': '{from} to {to}',
 			'tip.day': '{date} ({dow}): {total} tokens, input {input} / output {output}, {calls} calls',
-			'tip.hour': '{hour}: {total} tokens, input {input} / output {output}, {calls} calls',
 			'table.day.caption': 'Per-day detail (click a row to expand per-model usage)',
-			'table.hour.caption': 'Per-hour detail (click a row to expand per-model usage; hours with recorded usage only)',
 			'col.date': 'Date',
 			'col.hour': 'Hour',
 			'col.input': 'Input',
@@ -266,7 +256,7 @@ const dayTierColor = (scale, value) => {
 			'state.stale': 'Refresh failed: {message} (showing the previous reading)',
 			'state.updated': 'Updated {time} · time zone {zone}',
 			'chart.day.aria': 'Bar chart of daily token usage over the last seven days, with all-time and 7-day average guide lines',
-			'chart.hour.aria': 'Line chart of token usage per hour today, with an all-time per-hour average line and a peak hour mark',
+			'chart.hour.aria': 'Line chart of token usage per 30 minutes today: overall total and per-model lines, with an all-time per-slot average line and a peak slot mark',
 			'dow.0': 'Sun',
 			'dow.1': 'Mon',
 			'dow.2': 'Tue',
@@ -332,168 +322,6 @@ const dayTierColor = (scale, value) => {
 				h('span', { key: 'label' }, label),
 				h('span', { key: 'value' }, value)
 			]);
-		}
-
-		function LineChart(props) {
-			const fmt = useFmt();
-			const rows = props.rows;
-			const ticks = props.ticks;
-			const tooltips = props.tooltips;
-			const t = props.t;
-			const [hover, setHover] = React.useState(null);
-			const count = rows.length;
-			const padLeft = 56;
-			const padRight = 12;
-			const padTop = 14;
-			const padBottom = 36;
-			const compare = Array.isArray(props.compare) && props.compare.length === count ? props.compare : null;
-			const chartHeight = typeof props.height === 'number' && props.height > 0 ? props.height : CHART_HEIGHT;
-			const baseH = chartHeight;
-			const innerWidth = CHART_WIDTH - padLeft - padRight;
-			const innerHeight = baseH - padTop - padBottom;
-			let peak = 0;
-			for (const row of rows) peak = Math.max(peak, row.total);
-			if (compare) for (const value of compare) peak = Math.max(peak, value);
-			const scale = peak > 0 ? peak : 1;
-			const step = count > 1 ? innerWidth / (count - 1) : 0;
-			const pointX = (index) => padLeft + (count > 1 ? step * index : innerWidth / 2);
-			const pointY = (value) => padTop + innerHeight - (innerHeight * Math.max(0, Math.min(value, scale))) / scale;
-			const curve = rows.map((row, index) => `${round(pointX(index))},${round(pointY(row.total))}`).join(' ');
-			const area = `${padLeft},${round(padTop + innerHeight)} ${curve} ${round(padLeft + innerWidth)},${round(padTop + innerHeight)}`;
-			const guides = peak > 0 ? [peak, peak / 2, 0] : [0];
-			const children = [h('title', { key: 'label' }, props.label)];
-			guides.forEach((value, index) => {
-				children.push(h('g', { key: `guide-${index}` }, [
-					h('line', {
-						key: 'line',
-						x1: padLeft,
-						x2: padLeft + innerWidth,
-						y1: round(pointY(value)),
-						y2: round(pointY(value)),
-						className: 'dtu-grid'
-					}),
-					h('text', {
-						key: 'value',
-						x: padLeft - 8,
-						y: round(pointY(value)) + 4,
-						textAnchor: 'end',
-						className: 'dtu-tick'
-					}, fmt(value))
-				]));
-			});
-			if (compare) {
-				children.push(h('polyline', {
-					key: 'compare',
-					points: compare.map((value, index) => `${round(pointX(index))},${round(pointY(value))}`).join(' '),
-					className: 'dtu-line-cmp'
-				}));
-			}
-			children.push(h('polygon', { key: 'area', points: area, className: 'dtu-area' }));
-			children.push(h('polyline', { key: 'curve', points: curve, className: 'dtu-line' }));
-			rows.forEach((row, index) => {
-				children.push(h('circle', {
-					key: `dot-${index}`,
-					cx: round(pointX(index)),
-					cy: round(pointY(row.total)),
-					r: 3.4,
-					className: 'dtu-dot'
-				}, h('title', null, tooltips[index])));
-			});
-			if (typeof props.peakLabel === 'string' && props.peakLabel.length > 0) {
-				let peakIndex = -1;
-				for (let index = 0; index < count; index += 1) {
-					if (rows[index].total > 0 && (peakIndex === -1 || rows[index].total > rows[peakIndex].total)) peakIndex = index;
-				}
-				if (peakIndex >= 0) {
-					const px = pointX(peakIndex);
-					const anchor = px < padLeft + 70 ? 'start' : px > padLeft + innerWidth - 70 ? 'end' : 'middle';
-					children.push(h('text', {
-						key: 'peak-mark',
-						x: round(anchor === 'start' ? px - 6 : anchor === 'end' ? px + 6 : px),
-						y: round(Math.max(padTop - 2, pointY(rows[peakIndex].total) - 10)),
-						textAnchor: anchor,
-						className: 'dtu-peakmark'
-					}, props.peakLabel));
-				}
-			}
-			ticks.forEach((lines, index) => {
-				children.push(h('g', { key: `tick-${index}` }, lines.map((text, line) => h('text', {
-					key: `tick-${index}-${line}`,
-					x: round(pointX(index)),
-					y: baseH - 22 + line * 13,
-					textAnchor: 'middle',
-					className: 'dtu-tick'
-				}, text))));
-			});
-			const onMove = (event) => {
-				if (count === 0) return;
-				const rect = event.currentTarget.getBoundingClientRect();
-				if (rect.width === 0) return;
-				const x = (event.clientX - rect.left) * (CHART_WIDTH / rect.width);
-				let best = 0;
-				let bestDistance = Infinity;
-				for (let index = 0; index < count; index += 1) {
-					const distance = Math.abs(pointX(index) - x);
-					if (distance < bestDistance) {
-						bestDistance = distance;
-						best = index;
-					}
-				}
-				setHover(best);
-			};
-
-			// Hover overlay: dashed guide plus a highlighted dot above the curve.
-			if (hover !== null && rows[hover] !== void 0) {
-				const hx = pointX(hover);
-				const hy = pointY(rows[hover].total);
-				children.push(h('line', {
-					key: 'hover-guide',
-					x1: round(hx),
-					x2: round(hx),
-					y1: padTop,
-					y2: round(padTop + innerHeight),
-					className: 'dtu-guide'
-				}));
-				children.push(h('circle', { key: 'hover-dot', cx: round(hx), cy: round(hy), r: 5, className: 'dtu-dot-hover' }));
-			}
-
-			const svg = h('svg', {
-				key: 'svg',
-				className: 'dtu-svg',
-				viewBox: `0 0 ${CHART_WIDTH} ${chartHeight}`,
-				role: 'img',
-				'aria-label': props.label,
-				onMouseMove: onMove,
-				onMouseLeave: () => setHover(null)
-			}, children);
-
-			// HTML tooltip above (or below, near the top edge) the hovered point.
-			let tip = null;
-			if (hover !== null && rows[hover] !== void 0 && typeof t === 'function') {
-				const row = rows[hover];
-				const label = Array.isArray(ticks[hover]) && ticks[hover].length > 0 ? ticks[hover][0] : String(hover);
-				const tipX = Math.min(88, Math.max(12, (pointX(hover) / CHART_WIDTH) * 100));
-				const tipY = (pointY(row.total) / chartHeight) * 100;
-				tip = h('div', {
-					key: 'tip',
-					className: 'dtu-tip',
-					style: {
-						left: tipX + '%',
-						top: tipY + '%',
-						transform: tipY < 45 ? 'translate(-50%, 16px)' : 'translate(-50%, calc(-100% - 16px))'
-					}
-				}, [
-					h('div', { key: 'label', className: 'dtu-tip-label' }, label),
-					tipRow('input', t('col.input'), fmt(row.input)),
-					row.cache > 0 ? tipRow('cache', t('col.cache'), fmt(row.cache)) : null,
-					tipRow('output', t('col.output'), fmt(row.output)),
-					compare !== null && compare[hover] > 0 ? tipRow('compare', t('tip.compare'), fmt(compare[hover])) : null,
-					tipRow('total', t('col.total'), fmt(row.total), true),
-					tipRow('calls', t('col.calls'), String(row.calls))
-				]);
-			}
-
-			return h('div', { className: 'dtu-chart' }, [svg, tip]);
 		}
 
 		/** Weekly bar chart: one rounded bar per day, value labels, average guide, hover tip. */
@@ -674,17 +502,20 @@ const dayTierColor = (scale, value) => {
 			const chartHeight = typeof props.height === 'number' ? props.height : CHART_HEIGHT;
 			const innerWidth = chartWidth - padLeft - padRight;
 			const innerHeight = chartHeight - padTop - padBottom;
+			const slotLabel = typeof props.slotLabel === 'function' ? props.slotLabel : (index) => `${pad2(index)}:00`;
+			const compare = Array.isArray(props.compare) && props.compare.length === count ? props.compare : null;
 			let peak = 0;
 			for (const entry of series) {
 				for (const value of entry.values) peak = Math.max(peak, value);
 			}
+			if (compare !== null) for (const value of compare) peak = Math.max(peak, value);
 			const scale = peak > 0 ? peak : 1;
 			const stepX = count > 1 ? innerWidth / (count - 1) : innerWidth;
 			const pointX = (index) => padLeft + (count > 1 ? stepX * index : innerWidth / 2);
 			const pointY = (value) => padTop + innerHeight - (innerHeight * Math.max(0, Math.min(value, scale))) / scale;
 			const curveOf = (values) => values.map((value, index) => `${round(pointX(index))},${round(pointY(value))}`).join(' ');
 			const guides = peak > 0 ? [peak, peak / 2, 0] : [0];
-			const labelStep = count <= 24 ? 1 : Math.ceil(count / 24);
+			const labelStep = count <= 24 ? 1 : Math.ceil(count / 12);
 
 			// Hover overlay (guide line, per-series dots, tooltip) is moved
 			// imperatively with rAF throttling, so sweeping the chart never
@@ -694,6 +525,8 @@ const dayTierColor = (scale, value) => {
 			const dotRefs = React.useRef([]);
 			const tipRef = React.useRef(null);
 			const tipLabelRef = React.useRef(null);
+			const tipCompareRowRef = React.useRef(null);
+			const tipCompareValueRef = React.useRef(null);
 			const tipValueRefs = React.useRef([]);
 			const rectRef = React.useRef(null);
 			const lastRef = React.useRef(-1);
@@ -715,7 +548,11 @@ const dayTierColor = (scale, value) => {
 				}
 				const tip = tipRef.current;
 				if (tip) tip.style.left = Math.min(88, Math.max(12, (hx / chartWidth) * 100)) + '%';
-				if (tipLabelRef.current) tipLabelRef.current.textContent = `${pad2(index)}:00`;
+				if (tipLabelRef.current) tipLabelRef.current.textContent = slotLabel(index);
+				if (compare !== null && tipCompareRowRef.current !== null) {
+					tipCompareRowRef.current.style.display = (compare[index] || 0) > 0 ? undefined : 'none';
+					if (tipCompareValueRef.current !== null) tipCompareValueRef.current.textContent = fmt(compare[index] || 0);
+				}
 				for (let i = 0; i < series.length; i += 1) {
 					const valueEl = tipValueRefs.current[i];
 					if (valueEl) valueEl.textContent = fmt(series[i].values[index] || 0);
@@ -765,8 +602,8 @@ const dayTierColor = (scale, value) => {
 			};
 
 			const children = [h('title', { key: 'label' }, props.label)];
-			// Vertical dashed grid line at every hour, behind everything else.
-			for (let index = 0; index < count; index += 1) {
+			// Vertical dashed grid line at every labelled slot, behind everything else.
+			for (let index = 0; index < count; index += labelStep) {
 				children.push(h('line', {
 					key: `gridv-${index}`,
 					x1: round(pointX(index)),
@@ -782,6 +619,13 @@ const dayTierColor = (scale, value) => {
 					h('text', { key: 'value', x: padLeft - 8, y: round(pointY(value)) + 4, textAnchor: 'end', className: 'dtu-tick' }, fmt(value))
 				]));
 			});
+			if (compare !== null) {
+				children.push(h('polyline', {
+					key: 'compare',
+					points: compare.map((value, index) => `${round(pointX(index))},${round(pointY(value))}`).join(' '),
+					className: 'dtu-line-cmp'
+				}));
+			}
 			// Model lines first, so the overall total line renders on top.
 			for (let i = series.length - 1; i >= 0; i -= 1) {
 				const entry = series[i];
@@ -799,7 +643,25 @@ const dayTierColor = (scale, value) => {
 					y: chartHeight - 10,
 					textAnchor: 'middle',
 					className: 'dtu-tick'
-				}, `${pad2(index)}:00`));
+				}, slotLabel(index)));
+			}
+			if (typeof props.peakLabel === 'string' && props.peakLabel.length > 0 && count > 0) {
+				let peakIndex = -1;
+				for (let index = 0; index < count; index += 1) {
+					const value = series[0].values[index] || 0;
+					if (value > 0 && (peakIndex === -1 || value > (series[0].values[peakIndex] || 0))) peakIndex = index;
+				}
+				if (peakIndex >= 0) {
+					const px = pointX(peakIndex);
+					const anchor = px < padLeft + 70 ? 'start' : px > padLeft + innerWidth - 70 ? 'end' : 'middle';
+					children.push(h('text', {
+						key: 'peak-mark',
+						x: round(anchor === 'start' ? px - 6 : anchor === 'end' ? px + 6 : px),
+						y: round(Math.max(padTop - 2, pointY(series[0].values[peakIndex] || 0) - 10)),
+						textAnchor: anchor,
+						className: 'dtu-peakmark'
+					}, props.peakLabel));
+				}
 			}
 			const overlayVisible = hoverOn && count > 0;
 			children.push(h('g', {
@@ -854,7 +716,17 @@ const dayTierColor = (scale, value) => {
 				}, [
 					h('span', { key: 'label' }, entry.label),
 					h('span', { key: 'value', ref: (el) => { tipValueRefs.current[i] = el; } }, fmt(entry.values[0] || 0))
-				]))
+				])),
+				compare !== null ? h('div', {
+					key: 'compare-row',
+					ref: tipCompareRowRef,
+					className: 'dtu-tip-row',
+					'data-strong': 'false',
+					style: { display: 'none' }
+				}, [
+					h('span', { key: 'label' }, typeof props.compareLabel === 'string' ? props.compareLabel : ''),
+					h('span', { key: 'value', ref: tipCompareValueRef }, '0')
+				]) : null
 			]);
 			return h('div', { className: props.wrapperClass || 'dtu-chart' }, [svg, tip]);
 		}
@@ -1093,7 +965,6 @@ const dayTierColor = (scale, value) => {
 			const zone = typeof data.timeZone === 'string' && data.timeZone.length > 0 ? data.timeZone : 'local';
 			const dayTierScale = mode === 'cost' ? 'cost' : 'tokens';
 			const dayRows = Array.isArray(data.days) ? data.days.map(bucketOf) : [];
-			const hourRows = Array.isArray(data.hours) ? data.hours.map(bucketOf) : [];
 			const dayKeys = Array.isArray(data.days) ? data.days.map((row) => String(row.key)) : [];
 			// Single-day extremes over the whole recorded history; the minimum skips zero days.
 			const allTimeDays = Array.isArray(data.allTimeDays) ? data.allTimeDays : [];
@@ -1118,7 +989,6 @@ const dayTierColor = (scale, value) => {
 					: t('detail.inOut', { input: fmt(counts.input), output: fmt(counts.output) });
 				return `${dayLabel(index)} · ${breakdown}`;
 			};
-			const today = bucketOf(data.today);
 			const week = bucketOf(data.week);
 			const allTime = bucketOf(data.allTime);
 			const allTimeModels = Array.isArray(data.allTimeByModel) ? data.allTimeByModel : [];
@@ -1168,18 +1038,58 @@ const dayTierColor = (scale, value) => {
 				return Math.max(1, Math.round((now.getTime() - start.getTime()) / 86_400_000) + 1);
 			})();
 			const allSlots = Array.isArray(data.hourOfDayAll) ? data.hourOfDayAll : [];
-		// All-time average per hour of day (total ÷ covered days): the red dashed
-			// comparison line, same convention as the daily chart's all-time average.
-			const hourCompare = allSlots.length === 24 && daysCovered > 1
-				? allSlots.map((slot) => (Number(slot.total) || 0) / daysCovered)
+			const allHalfSlots = Array.isArray(data.halfOfDayAll) ? data.halfOfDayAll : [];
+			// Today's 30-minute rows feed the today chart: { slot, input, output, cache, total, calls, models[] }.
+			const halfSlots = (Array.isArray(data.halfHours) ? data.halfHours : []).map((bucket, slot) => {
+				const counts = bucketOf(bucket);
+				return {
+					slot,
+					input: counts.input,
+					output: counts.output,
+					cache: counts.cache,
+					total: counts.total,
+					calls: counts.calls,
+					models: bucket !== null && typeof bucket === 'object' && Array.isArray(bucket.models) ? bucket.models : []
+				};
+			});
+			// All-time average per 30-min slot (total / covered days): the red dashed comparison line
+			// of the today chart, same convention as the daily chart's all-time average.
+			const halfCompare = allHalfSlots.length === 48 && daysCovered > 1
+				? allHalfSlots.map((slot) => (Number(slot.total) || 0) / daysCovered)
 				: null;
-			let peakSlot = null;
-			for (const slot of hourSlots) {
-				if (slot.total > 0 && (peakSlot === null || slot.total > peakSlot.total)) peakSlot = slot;
+			const halfLabel = (slot) => `${pad2(Math.floor(slot / 2))}:${slot % 2 === 1 ? '30' : '00'}`;
+			let peakHalf = null;
+			for (const slot of halfSlots) {
+				if (slot.total > 0 && (peakHalf === null || slot.total > peakHalf.total)) peakHalf = slot;
 			}
+			// Multi-series for the today chart: overall total plus one line per model active today
+			// (top seven by today's total); brand color for the total, the shared palette for the models.
+			const todayModelColumns = (() => {
+				const totals = new Map();
+				for (const slot of halfSlots) {
+					for (const entry of slot.models) totals.set(entry.model, (totals.get(entry.model) ?? 0) + entry.total);
+				}
+				return [...totals.entries()].sort((left, right) => right[1] - left[1]).slice(0, MODEL_COLORS.length).map(([model]) => model);
+			})();
+			const todaySeries = [{
+				key: 'total',
+				label: t('col.total'),
+				color: 'var(--dsw-alias-brand-primary)',
+				width: 2.5,
+				values: halfSlots.map((slot) => slot.total)
+			}].concat(todayModelColumns.map((model, index) => ({
+				key: `m-${model}`,
+				label: model,
+				color: MODEL_COLORS[index % MODEL_COLORS.length],
+				width: 1.6,
+				values: halfSlots.map((slot) => {
+					const match = slot.models.find((m) => m.model === model);
+					return match ? Number(match.total) || 0 : 0;
+				})
+			})));
+
 			// Multi-series for the by-slot chart (all time): overall total plus one line
 			// per model; brand color for the total, a fixed palette for the models.
-			const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e6c35a', '#6ec6c9'];
 			const slotSeries = [{
 				key: 'total',
 				label: t('col.total'),
@@ -1201,17 +1111,8 @@ const dayTierColor = (scale, value) => {
 				t(WEEKDAYS[Array.isArray(data.days) ? Number(data.days[index].dow) || 0 : 0]),
 				dayKeys[index].slice(5).replace('-', '/')
 			]);
-			const hourTicks = hourSlots.map((slot) => (slot.hour % 3 === 0 ? [`${pad2(slot.hour)}:00`] : []));
-			const hourTips = hourSlots.map((slot) => t('tip.hour', {
-				hour: `${pad2(slot.hour)}:00`,
-				total: fmt(slot.total),
-				input: fmt(slot.input),
-				output: fmt(slot.output),
-				calls: slot.calls
-			}));
 
 			const activeHours = hourSlots.filter((slot) => slot.calls > 0);
-			const average = week.calls > 0 ? week.total / week.calls : 0;
 			// Daily average over the WHOLE recorded span — all-time total ÷ covered days
 			// (the first recorded event's local day through today), the same denominator
 			// the all-time by-slot card uses.
@@ -1247,28 +1148,12 @@ const dayTierColor = (scale, value) => {
 				]),
 				h('div', { key: 'stats', className: 'dtu-stats' }, [
 					h(StatCard, {
-						key: 'today',
-						label: t('stat.today'),
-						value: fmt(today.total),
-						detail: today.cache > 0
-							? t('detail.inOutCache', { input: fmt(today.input), cache: fmt(today.cache), output: fmt(today.output) })
-							: t('detail.inOut', { input: fmt(today.input), output: fmt(today.output) })
-					}),
-					h(StatCard, {
 						key: 'week',
 						label: t('stat.week'),
 						value: fmt(week.total),
 						detail: week.cache > 0
 							? t('detail.inOutCache', { input: fmt(week.input), cache: fmt(week.cache), output: fmt(week.output) })
 							: t('detail.inOut', { input: fmt(week.input), output: fmt(week.output) })
-					}),
-					h(StatCard, {
-						key: 'average',
-						label: t('stat.average', { days: daysCovered }),
-						value: fmt(allDailyAverage),
-						detail: allTime.cache > 0
-							? t('detail.inOutCache', { input: fmt(allTime.input / daysCovered), cache: fmt(allTime.cache / daysCovered), output: fmt(allTime.output / daysCovered) })
-							: t('detail.inOut', { input: fmt(allTime.input / daysCovered), output: fmt(allTime.output / daysCovered) })
 					}),
 					h(StatCard, {
 						key: 'maxday',
@@ -1283,58 +1168,68 @@ const dayTierColor = (scale, value) => {
 						detail: dayExtremes.min >= 0 ? dayDetail(dayExtremes.min) : void 0
 					}),
 					h(StatCard, {
-						key: 'calls',
-						label: t('stat.calls'),
-						value: String(week.calls),
-						detail: t('average.detail', { value: fmt(average) })
-					}),
-					h(StatCard, {
 						key: 'all',
 						label: t('stat.all'),
 						value: fmt(allTime.total),
 						detail: allTime.cache > 0
 							? t('detail.inOutCache', { input: fmt(allTime.input), cache: fmt(allTime.cache), output: fmt(allTime.output) })
 							: t('detail.inOut', { input: fmt(allTime.input), output: fmt(allTime.output) })
+					}),
+					h(StatCard, {
+						key: 'average',
+						label: t('stat.average', { days: daysCovered }),
+						value: fmt(allDailyAverage),
+						detail: allTime.cache > 0
+							? t('detail.inOutCache', { input: fmt(allTime.input / daysCovered), cache: fmt(allTime.cache / daysCovered), output: fmt(allTime.output / daysCovered) })
+							: t('detail.inOut', { input: fmt(allTime.input / daysCovered), output: fmt(allTime.output / daysCovered) })
 					})
 				]),
 				h('div', { key: 'hour', className: 'dtu-card' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
 						h('div', { key: 'title', className: 'dtu-card-title' }, t('card.hour'))
 					]),
-				h('div', { key: 'legend', className: 'dtu-legend' }, [
-					h('span', { key: 'today', className: 'dtu-legend-item' }, [
-						h('i', { key: 'swatch', className: 'dtu-legend-swatch' }),
-						h('span', { key: 'label', className: 'dtu-legend-label' }, t('legend.today'))
+					h('div', { key: 'legend', className: 'dtu-legend' }, [
+						...todaySeries.map((entry) => h('span', {
+							key: entry.key,
+							className: 'dtu-legend-item',
+							title: entry.label
+						}, [
+							h('i', { key: 'swatch', className: 'dtu-legend-swatch', style: { borderTopColor: entry.color } }),
+							h('span', { key: 'label', className: 'dtu-legend-label' }, entry.label)
+						])) ,
+						halfCompare !== null
+							? h('span', { key: 'compare', className: 'dtu-legend-item' }, [
+								h('i', { key: 'swatch', className: 'dtu-legend-swatch dtu-legend-swatch-dash', style: { borderTopColor: '#e5484d' } }),
+								h('span', { key: 'label', className: 'dtu-legend-label' }, t('legend.hourCompare'))
+							])
+							: null
 					]),
-					hourCompare !== null
-						? h('span', { key: 'compare', className: 'dtu-legend-item' }, [
-							h('i', { key: 'swatch', className: 'dtu-legend-swatch dtu-legend-swatch-dash', style: { borderTopColor: '#e5484d' } }),
-							h('span', { key: 'label', className: 'dtu-legend-label' }, t('legend.hourCompare'))
-						])
-						: null,
-				]),
-				h('div', { key: 'chartcol', className: 'dtu-chartcol' }, [
-					h(LineChart, {
-						key: 'chart',
-						rows: hourSlots,
-						ticks: hourTicks,
-						tooltips: hourTips,
-						height: 340,
-						compare: hourCompare,
-						peakLabel: peakSlot !== null ? `${pad2(peakSlot.hour)}:00 · ${fmt(peakSlot.total)}` : null,
-						t: t,
-						label: t('chart.hour.aria')
-					}),
-				]),
-				activeHours.length === 0
-					? h('div', { key: 'empty', className: 'dtu-note' }, t('empty.hour'))
-					: h(ModelMatrix, {
-						key: 'matrix',
-						caption: t('card.hour.matrix'),
-						slots: activeHours,
-						models: hourModelColumns,
-						emptyText: t('empty.hour'),
-						t: t
+					h('div', { key: 'chartcol', className: 'dtu-chartcol' }, [
+						todaySeries[0].values.every((value) => value === 0)
+							? h('div', { key: 'empty', className: 'dtu-note' }, t('empty.hour'))
+							: h(SlotLineChart, {
+								key: 'chart',
+								series: todaySeries,
+								count: todaySeries[0].values.length,
+								width: CHART_WIDTH,
+								height: 340,
+								compare: halfCompare,
+								compareLabel: t('legend.hourCompare'),
+								peakLabel: peakHalf !== null ? `${halfLabel(peakHalf.slot)} · ${fmt(peakHalf.total)}` : null,
+								slotLabel: halfLabel,
+								t: t,
+								label: t('chart.hour.aria')
+							})
+					]),
+					activeHours.length === 0
+						? h('div', { key: 'empty-matrix', className: 'dtu-note' }, t('empty.hour'))
+						: h(ModelMatrix, {
+							key: 'matrix',
+							caption: t('card.hour.matrix'),
+							slots: activeHours,
+							models: hourModelColumns,
+							emptyText: t('empty.hour'),
+							t: t
 					})
 				]),
 				h('div', { key: 'day', className: 'dtu-card' }, [

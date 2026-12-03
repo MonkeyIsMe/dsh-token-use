@@ -1,7 +1,7 @@
 # dsh-token-use · DSH Token 用量面板
 
 DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.0.0**，在设置里新增一个「Token 用量」面板：
-**按天 / 按小时**的用量图表，加上**全时段按模型**的总览。
+**按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 
 数据全部来自**本机 DSH 的会话日志**，不联网、不上传、不依赖任何外部服务。
 
@@ -11,10 +11,10 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.0.0**，在设置�
 
 | 区块 | 内容 |
 |---|---|
-| 今日 | 今天的输入 / 输出 / 缓存读写 / 合计 token、调用次数 |
+| 顶部统计卡 | 近 7 天 / 单日最多 / 单日最少 / 全部时间 / 日均（全部时间 {days} 天）共 5 张卡（「今日」「调用次数」已移除） |
 | 近 7 天 | 每天一根柱（最近 7 天，本地时区），可点开看当天各模型的拆分 |
 | 费用 | 「Token 用量」卡片内部的第二个分段（`[Token 用量 | 费用]`，同一组件、同布局），数值按模型牌价折算成 CNY。host 端 `impl.js` 读 `~/.dsh/dsh-claude-style/prices.local.json`（每百万 token 费率，CNY，含高峰/平峰；文件改动自动重读）并按 peakrate 缓存的 DeepSeek 时刻表（UTC 周一~五 01–04、06–10 为高峰 ×2，周末与中国节假日为平峰；缓存缺失时用同款默认值）逐事件计费；summary 带 `cost` 字段（与 token 账本同结构，calls 保留原值）。client 端用 `FmtContext` 在两种模式间切换 `formatTokens`/`formatCny`。价格表里没有的模型计 ¥0。统计口径与官方账单对齐：除 `assistant/message` 外还计入 `compaction/summary`（上下文压缩旁路调用，自带 model+usage）；自动标题调用（`session/title-llm-request`）响应不落日志、无法计入，单日偏差 ≤¥0.01 |
-| 按小时 | 今天 0–23 点的分布。宽屏下左右并排：左列 = 折线图（红色虚线 = 全部时间同时段日均、峰值小时标注；固定高度、在图表列内纵向居中，不随表格行数拉伸），右列 = 各时段 × 模型表（顶对齐），两列底边齐平；窄屏单列堆叠；另有「一天中各小时的累计」（hourOfDayAll） |
+| 今日半小时 | 今天 0:00–23:30 共 48 个半小时时段的分布。宽屏下左右并排：左列 = 折线图（品牌色总量线 + 各模型线（今日有记录的模型按量取前 7）、红色虚线 = 全部时间同时段半小时日均、峰值时段标注；固定高度、在图表列内纵向居中，不随表格行数拉伸），右列 = 各时段 × 模型表（按小时口径，顶对齐），两列底边齐平；窄屏单列堆叠；另有「一天中各小时的累计」（hourOfDayAll）与半小时版（halfOfDayAll） |
 | 全时段 | 从第一份日志到现在的总计，以及**按模型**的排行榜（allTimeByModel） |
 | 日均 | **全部时间 token 总量 ÷ 覆盖天数**：分母是「首份日志当天 → 今天（含）」的日历天数 `daysCovered`，与「一天中各小时」卡片同一口径；每日柱状图有两条虚线：红色 = **全部时间日均**（同一口径），紫色 = **近 7 天日均**（7 根柱子的均值）；两者数值几乎相同（历史不足一周）时只画红色一条 |
 | 状态行 | 已折叠会话数、待读队列、无法读取的日志数、扫描中/已完成、更新时间、时区 |
@@ -42,8 +42,10 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.0.0**，在设置�
 ```
 days[]          近 7 天，每天：{ key: 'YYYY-MM-DD', dow, input, output, cache, total, calls, models[] }
 allTimeDays[]   全时段每天的同样结构（升序）
-hours[]         今天 0..23 点：{ hour, input, output, cache, total, calls, models[] }
+hours[]         今天 0..23 点：{ hour, input, output, cache, total, calls, models[] }（右列矩阵表用）
+halfHours[]     今天 0..47 半小时时段：{ slot, input, output, cache, total, calls, models[] }（今日折线图用）
 hourOfDayAll[]  全时段各小时的累计（同为 24 项）
+halfOfDayAll[]  全时段各半小时时段的累计（同为 48 项，仅计数器，今日折线图对比线用）
 today / week / allTime        { input, output, cache, total, calls }
 byModel[]                    近 7 天按模型拆分
 allTimeByModel[]             全时段按模型拆分（按 total 降序）
