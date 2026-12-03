@@ -693,7 +693,6 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				viewBox: `0 0 ${chartWidth} ${chartHeight}`,
 				role: 'img',
 				'aria-label': props.label,
-				style: props.maxWidth ? { width: '100%', maxWidth: props.maxWidth, height: 'auto', display: 'block', margin: '0 auto' } : void 0,
 				onMouseEnter: onMouseEnter,
 				onMouseMove: onMouseMove,
 				onMouseLeave: onMouseLeave
@@ -1076,13 +1075,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				key: 'total',
 				label: t('col.total'),
 				color: 'var(--dsw-alias-brand-primary)',
-				width: 2,
+				width: 2.5,
 				values: halfSlots.map((slot) => slot.total)
 			}].concat(todayModelColumns.map((model, index) => ({
 				key: `m-${model}`,
 				label: model,
 				color: MODEL_COLORS[index % MODEL_COLORS.length],
-				width: 1.2,
+				width: 1.6,
 				values: halfSlots.map((slot) => {
 					const match = slot.models.find((m) => m.model === model);
 					return match ? Number(match.total) || 0 : 0;
@@ -1212,9 +1211,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								key: 'chart',
 								series: todaySeries,
 								count: todaySeries[0].values.length,
-								width: CHART_WIDTH,
-								height: 468,
-								maxWidth: 640,
+								width: 1540,
+								height: 320,
+								wrapperClass: 'dtu-chart dtu-chart-flat',
 								compare: halfCompare,
 								compareLabel: t('legend.hourCompare'),
 								peakLabel: peakHalf !== null ? `${halfLabel(peakHalf.slot)} · ${fmt(peakHalf.total)}` : null,
