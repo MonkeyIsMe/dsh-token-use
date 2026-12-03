@@ -41,8 +41,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		const CSS_ID = '@local/dsh-token-stats/tab.css';
 		const CSS = [
 			'.dtu-root{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:94%;margin:0 auto;max-height:100%;overflow:auto;padding:16px;box-sizing:border-box;color:var(--dsw-alias-label-primary)}',
-		/* 大屏仪表盘网格(>=1280px)：今日卡、每日卡各占整行（各自的图表与矩阵都需要整行宽度）；按模型 + 总览并排为左右两列；各时段用量单独一行垫底；窄屏自动退回单列 */
-		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(4){grid-column:1/-1;grid-row:4}.dtu-root>.dtu-card:nth-child(5){grid-column:1;grid-row:5}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}.dtu-root>.dtu-card:nth-child(4){display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);grid-template-rows:auto minmax(0,1fr);column-gap:20px;row-gap:8px}.dtu-root>.dtu-card:nth-child(4)>.dtu-card-head{grid-column:1/-1;grid-row:1}.dtu-root>.dtu-card:nth-child(4)>.dtu-chartcol{grid-column:1;grid-row:2;align-self:center;min-width:0}.dtu-root>.dtu-card:nth-child(4)>.dtu-scrollx{grid-column:2;grid-row:2;align-self:start;min-width:0}}',
+		/* 大屏仪表盘网格(>=1280px)：今日卡与总览区各自占整行；每日用量在左占两行，按模型 + 总览在右上下堆叠；各时段用量单独一行垫底；窄屏自动退回单列 */
+		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(4){grid-column:1;grid-row:4/span 2}.dtu-root>.dtu-card:nth-child(5){grid-column:2;grid-row:4}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}}',
 		'@media (min-width:1800px){.dtu-stat-value{font-size:22px;line-height:30px}}',
 		'.dtu-icon{display:block}',
 			'.dtu-head{display:flex;flex-direction:column;gap:4px}',
@@ -66,9 +66,10 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		'.dtu-chart{position:relative}',
 		'.dtu-chartcol{display:flex;flex-direction:column;gap:8px}',
 			'.dtu-scrollx{overflow-x:auto;min-width:0}',
-			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:11px}',
-			'@media (min-width:1500px){.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:12px}}',
-			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix td,.dtu-root>.dtu-card:nth-child(4) .dtu-matrix th{padding:3px 4px}',
+			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:12px}',
+			'@media (min-width:1280px) and (max-width:1535px){.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:11px}}',
+			'@media (min-width:1280px) and (max-width:1325px){.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:10px}}',
+			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix td,.dtu-root>.dtu-card:nth-child(4) .dtu-matrix th{padding:3px 3px}',
 		/* 各时段用量(全部时间)卡：图表在卡片剩余空间内垂直居中（卡片被同行更高卡片拉伸时上下留白对称） */
 		'.dtu-root>.dtu-card:nth-child(6)>.dtu-chart{flex:1 1 auto;align-items:center;display:flex;min-height:0}',
 		'.dtu-tip{position:absolute;pointer-events:none;background:var(--dsw-alias-settings-card-fill);border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 10px;font-size:11px;line-height:16px;box-shadow:0 4px 16px rgba(0,0,0,.28);white-space:nowrap;z-index:10;font-variant-numeric:tabular-nums}',
