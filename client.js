@@ -67,6 +67,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		'.dtu-chartcol{display:flex;flex-direction:column;gap:8px}',
 			'.dtu-scrollx{overflow-x:auto;min-width:0}',
 			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:11px}',
+			'@media (min-width:1500px){.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:12px}}',
 			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix td,.dtu-root>.dtu-card:nth-child(4) .dtu-matrix th{padding:3px 4px}',
 		/* 各时段用量(全部时间)卡：图表在卡片剩余空间内垂直居中（卡片被同行更高卡片拉伸时上下留白对称） */
 		'.dtu-root>.dtu-card:nth-child(6)>.dtu-chart{flex:1 1 auto;align-items:center;display:flex;min-height:0}',
