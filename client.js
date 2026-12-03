@@ -1213,7 +1213,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								series: todaySeries,
 								count: todaySeries[0].values.length,
 								width: CHART_WIDTH,
-								height: 340,
+								height: 468,
 								maxWidth: 640,
 								compare: halfCompare,
 								compareLabel: t('legend.hourCompare'),
