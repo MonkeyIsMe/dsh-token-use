@@ -34,7 +34,8 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.1.0**，在设置�
 | 本机私有覆盖 | `~/.dsh/dsh-token-cost/prices.local.json` | 优先级最高，不进仓库 |
 | 兼容旧路径 | `~/.dsh/dsh-claude-style/prices.local.json` | 仍然读，但不再需要谁去生成它 |
 
-官方快照之间取 `updatedAt` 较新的一份；查价链路与官方实现一致（见上表「费用」一行的说明）。
+官方快照之间取 `updatedAt` 较新的一份，但**晚于今天的 `updatedAt` 视为本机补丁哨兵**（只在没有可用快照时才用）——
+否则谁把随包快照改成 `updatedAt: 2099-01-01` 就会把上游调价永久挡掉。查价链路与官方实现一致（见上表「费用」一行的说明）。
 命中 `models` 的模型按文档 `schedule` 分高峰/平峰；只命中 `catalog` 的模型按同一个价（无峰谷）。
 
 `prices.overrides.json` 两种写法（可混用）：
@@ -52,7 +53,11 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.1.0**，在设置�
 自检：`node check-pricing.cjs` —— 先用内置固定文档断言查价与峰谷逻辑，再打印本机
 `deepseek-flash / DeepSeek / Qwen / GLM / Qwen3.8-27B / neohorse-1-4B` 各自解析到的费率（未计价显示 unpriced）。
 
-**费用全是 ¥0 时**：跑一次 `node check-pricing.cjs`。没有 `official document updatedAt …` 就是官方文档没读到（dsh-claude-style 是否装了 / 缓存是否还在）；
+与官方账单的**已知差异**（有意保留）：计入 `compaction/summary`（官方只计 `assistant/message` 与 `assistant/attempt`），所以会略高于官方账单；
+官方对失败重试有抵扣、本插件没有（本机日志目前没有重试事件）；事件缺 `time` 时按当前时刻判峰谷（官方会丢弃该事件）；
+文档 `schedule` 不可读时官方整份作废、不出金额，本插件回退到默认时刻表继续出金额。
+
+**费用全是 ¥0 时**
 有文档但某模型 unpriced，就在 `prices.overrides.json` 里给它加 `aliases` 或一条费率行，重载插件生效。
 
 ## 数据从哪来

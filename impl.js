@@ -198,11 +198,9 @@ function isPeak(time, schedule) {
 /** One cacheMiss/cacheHit/output rate tier (CNY per million tokens), or null. */
 function asTier(value) {
   if (value === null || typeof value !== 'object') return null;
-  const cacheHit = Number(value.cacheHit);
-  const cacheMiss = Number(value.cacheMiss);
-  const output = Number(value.output);
-  if (![cacheHit, cacheMiss, output].every((rate) => Number.isFinite(rate) && rate >= 0)) return null;
-  return { cacheHit, cacheMiss, output };
+  const keys = ['cacheHit', 'cacheMiss', 'output'];
+  if (!keys.every((key) => typeof value[key] === 'number' && Number.isFinite(value[key]) && value[key] >= 0)) return null;
+  return { cacheHit: value.cacheHit, cacheMiss: value.cacheMiss, output: value.output };
 }
 
 /**
@@ -294,6 +292,25 @@ function costOf(tables, model, usage, peak) {
   const outputCost = (usage.output / 1e6) * tier.output;
   return { input: inputCost, output: outputCost, cache: cacheCost, total: inputCost + cacheCost + outputCost };
 }
+/**
+ * Newest official snapshot wins, but an updatedAt past today is a local sentinel (a patched
+ * copy keeping a hand-written alias alive), not a version - so it only wins when nothing
+ * plausible is installed.
+ */
+function pickDocument(candidates, now) {
+  const alive = candidates.filter((candidate) => candidate !== null && candidate !== undefined);
+  if (alive.length === 0) return null;
+  const today = new Date(now).toISOString().slice(0, 10);
+  const dateOf = (candidate) => {
+    const text = String(candidate.updatedAt ?? '').trim();
+    return text.length >= 10 ? text.slice(0, 10) : text;
+  };
+  const plausible = alive.filter((candidate) => dateOf(candidate) <= today);
+  const pool = plausible.length > 0 ? plausible : alive;
+  let best = pool[0];
+  for (const candidate of pool) if (dateOf(candidate) > dateOf(best)) best = candidate;
+  return best;
+}
 // </pricing-core>
 
 // ── Price tables (I/O) ─────────────────────────────────────────────────────
@@ -373,12 +390,7 @@ function loadTables(ctx) {
   }
   if (signature === tablesSignature) return;
   tablesSignature = signature;
-  let document = null;
-  for (const file of officialFiles) {
-    const candidate = documentOf(readJson(file));
-    if (candidate === null) continue;
-    if (document === null || String(candidate.updatedAt ?? '') > String(document.updatedAt ?? '')) document = candidate;
-  }
+  const document = pickDocument(officialFiles.map((file) => documentOf(readJson(file))), Date.now());
   const models = {};
   const aliases = {};
   for (const file of overrideFiles) {

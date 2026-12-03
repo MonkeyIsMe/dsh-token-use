@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, 'impl.js'), 'utf8');
 const start = src.indexOf('// <pricing-core>');
 const end = src.indexOf('// </pricing-core>');
 if (start < 0 || end <= start) throw new Error('pricing-core block not found in impl.js');
-const core = new Function(src.slice(start, end) + 'return { ratesFor, costOf, isPeak, scheduleOf, bareModelId, DEFAULT_SCHEDULE };')();
+const core = new Function(src.slice(start, end) + 'return { ratesFor, costOf, isPeak, scheduleOf, bareModelId, pickDocument, DEFAULT_SCHEDULE };')();
 
 function tablesOf(document, overrides) {
   const lower = (value) => {
@@ -97,11 +97,25 @@ check('off-peak total', core.costOf(OFFICIAL, 'deepseek-flash', usage(1e6, 0, 2e
 check('cache read and write bill at cacheHit', core.costOf(OFFICIAL, 'deepseek-flash', usage(0, 1e6, 0, 1e6), false).total, 0.04);
 check('unpriced model costs zero', core.costOf(OFFICIAL, 'glm', usage(1e6, 0, 1e6), true).total, 0);
 
+// D. document selection: an updatedAt past today is a local sentinel, not a version
+const sentinel = { updatedAt: '2099-01-01' };
+const fresh = { updatedAt: '2026-12-01' };
+check('sentinel loses to a plausible snapshot', core.pickDocument([sentinel, fresh], Date.parse('2026-12-03T00:00:00Z')).updatedAt, '2026-12-01');
+check('sentinel wins when it is the only snapshot', core.pickDocument([sentinel], Date.parse('2026-12-03T00:00:00Z')).updatedAt, '2099-01-01');
+check('sentinel is not future forever', core.pickDocument([sentinel, fresh], Date.parse('2099-06-01T00:00:00Z')).updatedAt, '2099-01-01');
+check('no candidate is null', core.pickDocument([], Date.parse('2026-12-03T00:00:00Z')), null);
+
+// E. a rate must be a number: null / '' / true is a broken row, not a free one
+const BROKEN = tablesOf(FIXTURE, { models: { broken: { CNY: { cacheMiss: 1, cacheHit: null, output: 4 } } } });
+check('non-numeric rate is rejected', core.ratesFor(BROKEN, 'broken'), null);
+
 for (const failure of failures) console.log('FAIL ' + failure);
 if (failures.length > 0) process.exit(1);
 console.log('ok  A: schedule/peak 5 cases');
 console.log('ok  B: 7 tier lookups (exact, alias, prefix, catalog, catalogCny, suffix, override)');
 console.log('ok  C: 4 cost cases');
+console.log('ok  D: 4 document-selection cases (sentinel updatedAt)');
+console.log('ok  E: broken rate row rejected');
 
 // D. this host's models against the real document (report only)
 const HOME = process.env.DSH_HOME || path.join(process.env.USERPROFILE || process.env.HOME, '.dsh');
@@ -116,11 +130,10 @@ try {
     if (entry.isDirectory()) officialFiles.push(path.join(HOME, 'profiles', entry.name, 'node_modules', 'dsh-claude-style', 'lib', 'prices.json'));
   }
 } catch { /* no profiles directory */ }
-let document = null;
-for (const file of officialFiles) {
-  const candidate = documentOf(readJson(file));
-  if (candidate === null) continue;
-  if (document === null || String(candidate.updatedAt || '') > String(document.updatedAt || '')) document = candidate;
+const candidateFiles = officialFiles.map((file) => [file, documentOf(readJson(file))]);
+const document = core.pickDocument(candidateFiles.map((entry) => entry[1]), Date.now());
+for (const [file, candidate] of candidateFiles) {
+  console.log('  snapshot ' + (candidate === null ? 'unreadable' : 'updatedAt ' + candidate.updatedAt) + '  ' + file);
 }
 const overrides = { models: {}, aliases: {} };
 for (const file of [path.join(__dirname, 'prices.overrides.json'), path.join(HOME, 'dsh-token-cost', 'prices.local.json'), path.join(HOME, 'dsh-claude-style', 'prices.local.json')]) {
