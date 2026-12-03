@@ -42,7 +42,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		const CSS = [
 			'.dtu-root{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:94%;margin:0 auto;max-height:100%;overflow:auto;padding:16px;box-sizing:border-box;color:var(--dsw-alias-label-primary)}',
 		/* 大屏仪表盘网格(>=1280px)：今日卡、每日卡各占整行（各自的图表与矩阵都需要整行宽度）；按模型 + 总览并排为左右两列；各时段用量单独一行垫底；窄屏自动退回单列 */
-		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(4){grid-column:1/-1;grid-row:4}.dtu-root>.dtu-card:nth-child(5){grid-column:1;grid-row:5}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}}',
+		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(4){grid-column:1/-1;grid-row:4}.dtu-root>.dtu-card:nth-child(5){grid-column:1;grid-row:5}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}.dtu-root>.dtu-card:nth-child(4){display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);grid-template-rows:auto minmax(0,1fr);column-gap:20px;row-gap:8px}.dtu-root>.dtu-card:nth-child(4)>.dtu-card-head{grid-column:1/-1;grid-row:1}.dtu-root>.dtu-card:nth-child(4)>.dtu-chartcol{grid-column:1;grid-row:2;align-self:center;min-width:0}.dtu-root>.dtu-card:nth-child(4)>.dtu-scrollx{grid-column:2;grid-row:2;align-self:start;min-width:0}}',
 		'@media (min-width:1800px){.dtu-stat-value{font-size:22px;line-height:30px}}',
 		'.dtu-icon{display:block}',
 			'.dtu-head{display:flex;flex-direction:column;gap:4px}',
@@ -65,6 +65,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-svg{display:block;width:100%;height:auto}',
 		'.dtu-chart{position:relative}',
 		'.dtu-chartcol{display:flex;flex-direction:column;gap:8px}',
+			'.dtu-scrollx{overflow-x:auto;min-width:0}',
+			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:11px}',
+			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix td,.dtu-root>.dtu-card:nth-child(4) .dtu-matrix th{padding:3px 4px}',
 		/* 各时段用量(全部时间)卡：图表在卡片剩余空间内垂直居中（卡片被同行更高卡片拉伸时上下留白对称） */
 		'.dtu-root>.dtu-card:nth-child(6)>.dtu-chart{flex:1 1 auto;align-items:center;display:flex;min-height:0}',
 		'.dtu-tip{position:absolute;pointer-events:none;background:var(--dsw-alias-settings-card-fill);border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 10px;font-size:11px;line-height:16px;box-shadow:0 4px 16px rgba(0,0,0,.28);white-space:nowrap;z-index:10;font-variant-numeric:tabular-nums}',
@@ -91,7 +94,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-modeltable td,.dtu-modeltable th{padding:6px 6px;white-space:nowrap}',
 			'.dtu-modeltable .dtu-share,.dtu-modeltable .dtu-model-name{max-width:150px}',
 			'.dtu-modeltable .dtu-pct{font-size:11px}',
-			'.dtu-matrix td,.dtu-matrix th{white-space:nowrap}',
+			'.dtu-matrix td,.dtu-matrix th{white-space:nowrap;padding:3px 5px}',
 			'.dtu-modeltable .dtu-share{margin:2px 0 5px}',
 			'.dtu-table tfoot td{font-weight:600;border-top:.5px solid var(--dsw-alias-border-l2);border-bottom:0}',
 			'.dtu-row-exp{cursor:pointer}',
@@ -1288,29 +1291,33 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								tier.label
 							])))
 					]),
-					h(BarChart, {
-						key: 'chart',
-						tierScale: dayTierScale,
-						rows: dayRows,
-						labels: dayTicks,
-						average: allDailyAverage,
-						averageLabel: t('avg.label', { days: daysCovered }),
-						t: t,
-						label: t('chart.day.aria')
-					}),
-					dayRows.every((bucket) => bucket.calls === 0)
-						? h('div', { key: 'empty', className: 'dtu-note' }, t('empty.day'))
-						: h(ModelMatrix, {
-							key: 'matrix',
-							caption: t('card.day.matrix'),
-							slots: dayMatrixSlots,
-							models: dayModelColumns,
-							firstColHeader: t('col.date'),
-							renderLabel: (row, index) => `${dayKeys[index]} ${t(WEEKDAYS[Array.isArray(data.days) ? Number(data.days[index].dow) || 0 : 0])}`,
-							keyOf: (row, index) => dayKeys[index],
-							emptyText: t('empty.day'),
-							t: t
-						})
+					h('div', { key: 'chartcol', className: 'dtu-chartcol' }, [
+						h(BarChart, {
+							key: 'chart',
+							tierScale: dayTierScale,
+							rows: dayRows,
+							labels: dayTicks,
+							average: allDailyAverage,
+							averageLabel: t('avg.label', { days: daysCovered }),
+							t: t,
+							label: t('chart.day.aria')
+						}),
+					]),
+					h('div', { key: 'matrixwrap', className: 'dtu-scrollx' }, [
+						dayRows.every((bucket) => bucket.calls === 0)
+							? h('div', { key: 'empty', className: 'dtu-note' }, t('empty.day'))
+							: h(ModelMatrix, {
+								key: 'matrix',
+								caption: t('card.day.matrix'),
+								slots: dayMatrixSlots,
+								models: dayModelColumns,
+								firstColHeader: t('col.date'),
+								renderLabel: (row, index) => `${dayKeys[index].slice(5)} ${t(WEEKDAYS[Array.isArray(data.days) ? Number(data.days[index].dow) || 0 : 0])}`,
+								keyOf: (row, index) => dayKeys[index],
+								emptyText: t('empty.day'),
+								t: t
+							})
+					]),
 				]),
 				h('div', { key: 'model', className: 'dtu-card dtu-card-center' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
