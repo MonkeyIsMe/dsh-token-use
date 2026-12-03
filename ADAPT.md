@@ -59,7 +59,6 @@
 | 数字一直不涨 | 新的 `session/event` 没触发 | 确认 Host 是同一个进程；重载一次让 live 订阅重建 |
 | 费用全是 ¥0 | 官方价目没读到，或模型没命中价目 | 跑 `node check-pricing.cjs`：先看有没有 `official document updatedAt …`，再给 unpriced 的模型在 `prices.overrides.json` 里加 `aliases` 或一条 CNY 费率 |
 | 改了 `impl.js` 没生效 | Node 的 ESM 模块缓存 | 重新安装/重新激活（`host.js` 的 `?v=` 时间戳就是为这个加的） |
-| 费用模式里图表标题仍写「token 用量」 | 费用分段复用 token 模式的图表组件，标题文案未随模式切换 | 已知文案瑕疵，不影响数值 |
 
 ## 七、计费（CNY）从哪来
 

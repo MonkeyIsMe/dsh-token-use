@@ -143,7 +143,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'detail.inOutCache': '输入 {input} · 缓存 {cache} · 输出 {output}',
 			'col.cache': '缓存读取',
 			'card.day': '每日 token 用量（近 7 天）',
+			'card.day.cost': '每日费用（近 7 天）',
 			'card.hour': '今日 token 用量（半小时粒度）',
+			'card.hour.cost': '今日费用（半小时粒度）',
 			'card.model': '按模型（近 7 天）',
 			'table.model.caption': '按模型明细',
 			'col.model': '模型',
@@ -213,7 +215,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'detail.inOutCache': 'input {input} · cache {cache} · output {output}',
 			'col.cache': 'Cache read',
 			'card.day': 'Tokens per day (last 7 days)',
+			'card.day.cost': 'Spend per day (last 7 days)',
 			'card.hour': 'Token usage today (30-minute slots)',
+			'card.hour.cost': 'Spend today (30-minute slots)',
 			'card.model': 'By model (last 7 days)',
 			'table.model.caption': 'Per-model breakdown',
 			'col.model': 'Model',
@@ -1188,7 +1192,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				]),
 				h('div', { key: 'hour', className: 'dtu-card' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
-						h('div', { key: 'title', className: 'dtu-card-title' }, t('card.hour'))
+						h('div', { key: 'title', className: 'dtu-card-title' }, t(mode === 'cost' ? 'card.hour.cost' : 'card.hour'))
 					]),
 					h('div', { key: 'legend', className: 'dtu-legend' }, [
 						...todaySeries.map((entry) => h('span', {
@@ -1237,7 +1241,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				]),
 				h('div', { key: 'day', className: 'dtu-card' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
-						h('div', { key: 'title', className: 'dtu-card-title' }, t('card.day')),
+						h('div', { key: 'title', className: 'dtu-card-title' }, t(mode === 'cost' ? 'card.day.cost' : 'card.day')),
 						h('div', { key: 'note', className: 'dtu-note' }, dayKeys.length > 0 ? t('card.day.note', {
 							from: dayKeys[0],
 							to: dayKeys[dayKeys.length - 1]
