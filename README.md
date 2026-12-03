@@ -13,10 +13,11 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.1.0**，在设置�
 | 区块 | 内容 |
 |---|---|
 | 顶部统计卡 | 近 7 天 / 单日最多 / 单日最少 / 全部时间 / 日均（全部时间 {days} 天）共 5 张卡（「今日」「调用次数」已移除） |
-| 近 7 天 | 每天一根柱（最近 7 天，本地时区），可点开看当天各模型的拆分 |
+| 近 7 天 | 每天一根柱（最近 7 天，本地时区）；大屏下整张卡占一整行，柱状图 + 「每日 × 模型（合计）」表全列显示（窄卡片会挤掉右列，故不并排） |
 | 费用 | 「Token 用量」卡片内部的第二个分段（`[Token 用量 | 费用]`，同一组件、同布局），数值按**官方牌价**折算成 CNY：host 端 `impl.js` 读官方价格文档（随包快照 `<profile>/node_modules/dsh-claude-style/lib/prices.json` 与每日刷新的 `~/.dsh/cache/dsh-claude-style/prices.json`，取 `updatedAt` 较新的那份），按官方链路查价：模型 id（去 provider 前缀、转小写）→ `aliases` 别名 → `catalogCny`（CNY/百万）→ `catalog`（USD/百万 × `usdToCny`），含官方那套 `-high/-flex/-256k` 后缀剥离；高峰/平峰只按文档自带的 `schedule`（UTC 周一~五 01–04、06–10 为高峰，周末与中国节假日为平峰）判定。输入走 cacheMiss、缓存读/写走 cacheHit、输出走 output，逐事件累加。本机 provider 的模型名（csu 的 `DeepSeek`/`Qwen` 等）由随仓库的 `prices.overrides.json` 映射到官方 id 或直接给一条 CNY 费率，本机私有覆盖写 `~/.dsh/dsh-token-cost/prices.local.json`（优先级最高；旧路径 `~/.dsh/dsh-claude-style/prices.local.json` 仍兼容）。summary 带 `cost` 字段（与 token 账本同结构，calls 保留原值）；client 端用 `FmtContext` 在两种模式间切换 `formatTokens`/`formatCny`。没命中任何价目的模型计 ¥0，`node check-pricing.cjs` 会列出本机每个模型解析到的费率。统计口径与官方账单对齐：除 `assistant/message` 外还计入 `compaction/summary`（上下文压缩旁路调用，自带 model+usage）；自动标题调用（`session/title-llm-request`）响应不落日志、无法计入，单日偏差 ≤¥0.01 |
 | 今日半小时 | 今天 0:00–23:30 共 48 个半小时时段的分布。折线图独占一整行（品牌色总量线 + 各模型线（今日有记录的模型按量取前 7）、红色虚线 = 全部时间同时段半小时日均、峰值时段标注），下方「各时段 × 模型」表（按小时口径）另占一整行；另有「一天中各小时的累计」（hourOfDayAll）与半小时版（halfOfDayAll） |
 | 全时段 | 从第一份日志到现在的总计，以及**按模型**的排行榜（allTimeByModel） |
+| 缓存命中率 | 「按模型」与「总览」两张表的「缓存读取」单元格下方，用灰色小字显示**命中率 = 缓存读取 ÷（输入 + 缓存读取）**（表头悬停有同款说明）。上游不返回 `cacheReadTokens` 的模型显示「—」（只有 Qwen3.8-27B / deepseek-flash 的日志带该字段，DeepSeek 系与 GLM 没有）；「总览」合计行只把返回该字段的模型纳入求和，否则会被不报缓存的流量拉低。命中率始终取自 token 账本，切到「费用」分段时金额变 CNY、命中率数值不变 |
 | 日均 | **全部时间 token 总量 ÷ 覆盖天数**：分母是「首份日志当天 → 今天（含）」的日历天数 `daysCovered`，与「一天中各小时」卡片同一口径；每日柱状图有两条虚线：红色 = **全部时间日均**（同一口径），紫色 = **近 7 天日均**（7 根柱子的均值）；两者数值几乎相同（历史不足一周）时只画红色一条 |
 | 状态行 | 已折叠会话数、待读队列、无法读取的日志数、扫描中/已完成、更新时间、时区 |
 

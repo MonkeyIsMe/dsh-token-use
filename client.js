@@ -41,8 +41,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		const CSS_ID = '@local/dsh-token-stats/tab.css';
 		const CSS = [
 			'.dtu-root{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:94%;margin:0 auto;max-height:100%;overflow:auto;padding:16px;box-sizing:border-box;color:var(--dsw-alias-label-primary)}',
-		/* 大屏仪表盘网格(>=1280px)：今日卡占整行、内部 图表|矩阵 分栏；每日用量在左，按模型+总览在右上下堆叠，各时段用量单独一行垫底；窄屏自动退回单列 */
-		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(4){grid-column:1;grid-row:4/span 2}.dtu-root>.dtu-card:nth-child(5){grid-column:2;grid-row:4}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}}',
+		/* 大屏仪表盘网格(>=1280px)：今日卡、每日卡各占整行（各自的图表与矩阵都需要整行宽度）；按模型 + 总览并排为左右两列；各时段用量单独一行垫底；窄屏自动退回单列 */
+		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(4){grid-column:1/-1;grid-row:4}.dtu-root>.dtu-card:nth-child(5){grid-column:1;grid-row:5}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}}',
 		'@media (min-width:1800px){.dtu-stat-value{font-size:22px;line-height:30px}}',
 		'.dtu-icon{display:block}',
 			'.dtu-head{display:flex;flex-direction:column;gap:4px}',
@@ -88,7 +88,10 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-share{position:relative;height:4px;border-radius:2px;background:var(--dsw-alias-border-l1);overflow:hidden;margin:2px 0 3px;max-width:320px}',
 			'.dtu-share-fill{display:block;height:100%;border-radius:2px;background:var(--dsw-alias-brand-primary);opacity:.75}',
 			'.dtu-model-name{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-			'.dtu-modeltable td{padding:6px 6px}',
+			'.dtu-modeltable td,.dtu-modeltable th{padding:6px 6px;white-space:nowrap}',
+			'.dtu-modeltable .dtu-share,.dtu-modeltable .dtu-model-name{max-width:150px}',
+			'.dtu-modeltable .dtu-pct{font-size:11px}',
+			'.dtu-matrix td,.dtu-matrix th{white-space:nowrap}',
 			'.dtu-modeltable .dtu-share{margin:2px 0 5px}',
 			'.dtu-table tfoot td{font-weight:600;border-top:.5px solid var(--dsw-alias-border-l2);border-bottom:0}',
 			'.dtu-row-exp{cursor:pointer}',
@@ -142,6 +145,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'detail.inOut': '输入 {input} · 输出 {output}',
 			'detail.inOutCache': '输入 {input} · 缓存 {cache} · 输出 {output}',
 			'col.cache': '缓存读取',
+			'hint.cache': '下行为命中率 = 缓存读取 ÷（输入＋缓存读取）；「—」= 该模型未返回缓存字段',
 			'card.day': '每日 token 用量（近 7 天）',
 			'card.day.cost': '每日费用（近 7 天）',
 			'card.hour': '今日 token 用量（半小时粒度）',
@@ -214,6 +218,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'detail.inOut': 'input {input} · output {output}',
 			'detail.inOutCache': 'input {input} · cache {cache} · output {output}',
 			'col.cache': 'Cache read',
+			'hint.cache': 'Second line is the hit rate = cache read ÷ (input + cache read); “—” = the model reports no cache field',
 			'card.day': 'Tokens per day (last 7 days)',
 			'card.day.cost': 'Spend per day (last 7 days)',
 			'card.hour': 'Token usage today (30-minute slots)',
@@ -779,6 +784,28 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			]);
 		}
 
+			/** Cache hit rate from a TOKEN row: cache read ÷ (input + cache read); '—' when the model reports no cache read. */
+			function hitRateOf(tokenRow) {
+				const input = Number(tokenRow && tokenRow.input) || 0;
+				const cache = Number(tokenRow && tokenRow.cache) || 0;
+				if (cache <= 0) return '—';
+				return ((cache / (input + cache)) * 100).toFixed(1) + '%';
+			}
+
+			/** Same rate over the models that do report cache reads — footer ignores non-reporting models. */
+			function hitRateTotal(tokenRows) {
+				let input = 0;
+				let cache = 0;
+				for (const row of Array.isArray(tokenRows) ? tokenRows : []) {
+					const value = Number(row && row.cache) || 0;
+					if (value <= 0) continue;
+					cache += value;
+					input += Number(row && row.input) || 0;
+				}
+				if (cache <= 0) return '—';
+				return ((cache / (input + cache)) * 100).toFixed(1) + '%';
+			}
+
 		/** Per-model breakdown table with a share bar in the first cell. */
 		function ModelTable(props) {
 			const fmt = useFmt();
@@ -788,6 +815,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			return h('table', { className: 'dtu-table dtu-modeltable' }, [
 				h('caption', { key: 'caption', className: 'dtu-caption' }, props.caption),
 				h('thead', { key: 'head' }, h('tr', null, [t('col.model'), t('col.input'), t('col.cache'), t('col.output'), t('col.total'), t('col.calls'), t('col.share')].map((column) => h('th', {
+					title: column === t('col.cache') ? t('hint.cache') : void 0,
 					key: column,
 					scope: 'col'
 				}, column)))),
@@ -799,7 +827,10 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							h('div', { key: 'name', className: 'dtu-model-name', title: row.model }, row.model)
 						]),
 						h('td', { key: `${index}-1` }, fmt(row.input)),
-						h('td', { key: `${index}-1c` }, fmt(row.cache)),
+						h('td', { key: `${index}-1c` }, [
+							fmt(row.cache),
+							h('span', { key: 'hit', className: 'dtu-pct' }, hitRateOf(props.hitRows === void 0 ? row : props.hitRows.get(row.model)))
+						]),
 						h('td', { key: `${index}-2` }, fmt(row.output)),
 						h('td', { key: `${index}-3` }, fmt(row.total)),
 						h('td', { key: `${index}-4` }, String(row.calls)),
@@ -998,6 +1029,11 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const week = bucketOf(data.week);
 			const allTime = bucketOf(data.allTime);
 			const allTimeModels = Array.isArray(data.allTimeByModel) ? data.allTimeByModel : [];
+			// Hit rate is a token ratio: in cost mode `data` carries CNY amounts while
+			// state.data still holds the token rows, so the rate always reads the token ledger.
+			const tokenRowsOf = (key) => new Map((state.data !== null && Array.isArray(state.data[key]) ? state.data[key] : []).map((row) => [row.model, row]));
+			const weekTokenRows = tokenRowsOf('byModel');
+			const allTokenRows = tokenRowsOf('allTimeByModel');
 			const allSince = Number(data.allSince);
 			const fmtDate = (time) => {
 				const date = new Date(time);
@@ -1286,6 +1322,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							key: 'table',
 							caption: t('table.model.caption'),
 							rows: data.byModel,
+							hitRows: weekTokenRows,
 							total: week.total,
 							t: t
 						})
@@ -1336,12 +1373,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							key: 'table',
 							caption: t('table.alltime.caption'),
 							rows: allTimeModels,
+							hitRows: allTokenRows,
 							total: allTime.total,
 							t: t,
 							footer: [
 								t('row.total'),
 								fmt(allTime.input),
-								fmt(allTime.cache),
+								[fmt(allTime.cache), h('span', { key: 'hit', className: 'dtu-pct' }, hitRateTotal([...allTokenRows.values()]))],
 								fmt(allTime.output),
 								fmt(allTime.total),
 								String(allTime.calls),
