@@ -86,6 +86,69 @@ function isoAt(time) {
  * 近 7 天 are filtered sums of 'days', and every 模型 breakdown is the grouped 'models'
  * arrays. Nothing is stored twice, so nothing can disagree with itself.
  */
+/**
+ * Read the repository back for the panel's 总账 view: read-only, no git call, no write.
+ * Only the cheap aggregates come back (day, model, machine) - the half-hour rows stay in
+ * the file, this view has no use for them.
+ */
+export function readRepoSummary({ repo }) {
+  const unavailable = (reason) => ({ available: false, reason, repo });
+  if (!existsSync(repo)) return unavailable('仓库还没克隆到这台电脑：' + repo);
+  const totalFile = join(repo, 'total.json');
+  if (!existsSync(totalFile)) return unavailable('还没有 total.json：先在任意一台电脑上点一次「同步到仓库」');
+  const total = readJson(totalFile);
+  if (total === null) return unavailable('total.json 不是合法 JSON');
+  if (Number(total?.format) !== FORMAT) {
+    return unavailable('total.json 是 format ' + String(total?.format) + '，插件只认 format ' + FORMAT + '：把插件更新到最新版');
+  }
+  const days = (total.days ?? []).map((day) => ({
+    date: day.date,
+    total: Number(day.total) || 0,
+    cost: money(day.cost)
+  }));
+  const lastDate = days.length > 0 ? days[days.length - 1].date : null;
+  // Seven calendar days back from the newest day in the ledger, day-of-month arithmetic
+  // clamped at 1: a month boundary would need a real date, and the label already says 近 7 天.
+  const weekStart = lastDate === null ? null : lastDate.slice(0, 8) + pad2(Math.max(1, Number(lastDate.slice(8, 10)) - 6));
+  const inWeek = weekStart === null ? [] : days.filter((day) => day.date >= weekStart);
+  const machinesDir = join(repo, 'machines');
+  const machines = [];
+  if (existsSync(machinesDir)) {
+    for (const name of readdirSync(machinesDir).sort()) {
+      if (!name.endsWith('.json')) continue;
+      const file = readJson(join(machinesDir, name));
+      if (file === null) continue;
+      machines.push({
+        machine: typeof file.machine === 'string' ? file.machine : name.replace(/\.json$/, ''),
+        sessions: Number(file.sessions) || 0,
+        firstDay: file.firstDay ?? null,
+        lastDay: file.lastDay ?? null,
+        syncedAt: typeof file.syncedAt === 'string' ? file.syncedAt.slice(0, 16).replace('T', ' ') : null,
+        total: Number(file.all?.total) || 0,
+        cost: money(file.all?.cost)
+      });
+    }
+  }
+  machines.sort((left, right) => right.total - left.total);
+  const sumOf = (rows) => ({
+    total: rows.reduce((acc, row) => acc + row.total, 0),
+    cost: money(rows.reduce((acc, row) => acc + row.cost, 0))
+  });
+  return {
+    available: true,
+    repo,
+    updatedAt: typeof total.updatedAt === 'string' ? total.updatedAt.slice(0, 16).replace('T', ' ') : null,
+    firstDay: days.length > 0 ? days[0].date : null,
+    lastDay: lastDate,
+    dayCount: days.length,
+    all: sumOf(days),
+    week: sumOf(inWeek),
+    days: days.slice(-14),
+    models: (total.models ?? []).map((model) => ({ model: model.model, total: Number(model.total) || 0, cost: money(model.cost) })),
+    machines
+  };
+}
+
 export function machineBody({ ledger, tz, machine }) {
   const dates = [...new Set([...ledger.tokens.days.keys(), ...ledger.cost.days.keys()])].sort();
   const days = dates.map((date) => {

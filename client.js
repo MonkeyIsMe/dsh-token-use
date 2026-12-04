@@ -49,6 +49,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		'.dtu-modes{display:flex;gap:6px;margin-top:6px}',
 		'.dtu-mode{border:.5px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-tertiary);border-radius:8px;padding:3px 12px;font-size:12px;cursor:pointer;font-family:inherit}',
 		'.dtu-mode-on{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;font-weight:600}',
+		/* 总账 视图自己排版：宽屏下别让主视图那套 nth-child 网格规则挪走它的卡片 */
+		'.dtu-root.dtu-repo>.dtu-card:nth-child(n){grid-column:1/-1;grid-row:auto}',
 		'.dtu-sync{border:.5px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:8px;padding:3px 12px;font-size:12px;cursor:pointer;font-family:inherit;white-space:nowrap}',
 		'.dtu-sync:disabled{cursor:default;opacity:.6}',
 		'.dtu-sync-done{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}',
@@ -150,6 +152,32 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'heading.cost': '费用',
 			subtitle: '统计本机所有会话日志中记录的 token 消耗（本地时区 {zone}）。',
 			'subtitle.cost': '按模型价格折算的花费（CNY，高峰/平峰费率）',
+			'heading.repo': '所有机器总账',
+			'subtitle.repo': '读历史仓库里的 total.json 与 machines/*.json：只有各台电脑点过「同步到仓库」的部分才算得进来，别人今天的用量要等他那边点一次。',
+			'repo.loading': '正在读仓库…',
+			'repo.refresh': '重新读取',
+			'repo.tip': '只读仓库文件：不跑 git，也不动本机账本',
+			'repo.from': '仓库更新于 {at} · {count} 台机器 · 共 {days} 个有量的日子',
+			'repo.missing': '读不到总账：{reason}',
+			'repo.stat.allTokens': '全部时间 token',
+			'repo.stat.allCost': '全部时间花费',
+			'repo.stat.weekTokens': '近 7 天 token',
+			'repo.stat.weekCost': '近 7 天花费',
+			'repo.range': '{from} → {to}',
+			'repo.machineTitle': '每台机器（全部时间）',
+			'repo.machineCaption': '一台一份完整账本；重复点同步不会把数字叠两次',
+			'repo.modelTitle': '按模型（全部时间）',
+			'repo.modelCaption': '所有机器全部历史相加，按 token 降序',
+			'repo.dayTitle': '每日（最近 14 天）',
+			'repo.dayCaption': '仓库里最后 14 个有量的日子',
+			'repo.colMachine': '机器',
+			'repo.colSessions': '会话',
+			'repo.colRange': '首末',
+			'repo.colSynced': '同步于',
+			'repo.colTokens': 'token',
+			'repo.colCost': '花费',
+			'repo.colShare': '占比',
+			'repo.colDay': '日期',
 			'stat.week': '近 7 天',
 			'stat.average': '日均（全部时间 {days} 天）',
 			'stat.maxday': '单日最多（全部时间）',
@@ -230,6 +258,32 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			heading: 'Token usage',
 			subtitle: 'Tokens recorded in every session log on this machine (local time zone {zone}).',
 			'subtitle.cost': 'Cost converted at model list rates (CNY, peak/off-peak)',
+			'heading.repo': 'All machines',
+			'subtitle.repo': 'Reads total.json and machines/*.json from the history repository: only what a machine has already synced counts, so another machine stays behind until someone clicks sync there.',
+			'repo.loading': 'Reading the repository...',
+			'repo.refresh': 'Reload',
+			'repo.tip': 'Reads repository files only: no git call, no change to this machine',
+			'repo.from': 'Repository updated {at} · {count} machines · {days} recorded days',
+			'repo.missing': 'No ledger available: {reason}',
+			'repo.stat.allTokens': 'All-time tokens',
+			'repo.stat.allCost': 'All-time cost',
+			'repo.stat.weekTokens': 'Last 7 days tokens',
+			'repo.stat.weekCost': 'Last 7 days cost',
+			'repo.range': '{from} → {to}',
+			'repo.machineTitle': 'Per machine (all time)',
+			'repo.machineCaption': 'One full ledger per machine; syncing again never double counts',
+			'repo.modelTitle': 'By model (all time)',
+			'repo.modelCaption': 'Summed over every machine in the repository, by tokens',
+			'repo.dayTitle': 'Daily (last 14 days)',
+			'repo.dayCaption': 'The last 14 recorded days in the repository',
+			'repo.colMachine': 'Machine',
+			'repo.colSessions': 'Sessions',
+			'repo.colRange': 'First / last',
+			'repo.colSynced': 'Synced',
+			'repo.colTokens': 'Tokens',
+			'repo.colCost': 'Cost',
+			'repo.colShare': 'Share',
+			'repo.colDay': 'Date',
 			'stat.week': 'Last 7 days',
 			'stat.average': 'Daily average ({days}-day span)',
 			'stat.maxday': 'Max single day (all time)',
@@ -794,6 +848,15 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			]);
 		}
 
+		/** Plain string table: the 总账 rows mix tokens and CNY, so the fmt context does not apply. */
+		function RepoTable(props) {
+			return h('table', { className: 'dtu-table' }, [
+				h('caption', { key: 'caption', className: 'dtu-caption' }, props.caption),
+				h('thead', { key: 'head' }, h('tr', null, props.columns.map((column) => h('th', { key: column, scope: 'col' }, column)))),
+				h('tbody', { key: 'body' }, props.rows.map((cells, index) => h('tr', { key: String(index) }, cells.map((cell, column) => h('td', { key: index + '-' + column }, cell)))))
+			]);
+		}
+
 		function DetailTable(props) {
 			const expandable = typeof props.subrowsOf === 'function' && typeof props.onToggle === 'function';
 			return h('table', { className: 'dtu-table' }, [
@@ -1045,6 +1108,143 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				};
 			}, []);
 
+			// 总账 视图：只在切到这个 tab 时读一次仓库文件，不跟着摘要的轮询跑。
+			const [repo, setRepo] = React.useState({ status: 'idle', data: null, error: null });
+			const requestRepo = props.requestRepo;
+			const loadRepo = async () => {
+				setRepo({ status: 'loading', data: null, error: null });
+				try {
+					setRepo({ status: 'ready', data: await requestRepo(), error: null });
+				} catch (error) {
+					setRepo({ status: 'error', data: null, error: error instanceof Error ? error.message : String(error) });
+				}
+			};
+			React.useEffect(() => {
+				if (mode === 'repo' && repo.status === 'idle') loadRepo();
+			}, [mode, repo.status]);
+
+			const syncLabel = state.data?.scanning === true
+				? t('sync.scanning')
+				: syncBusy
+					? t('sync.busy')
+					: sync.status === 'error'
+						? t('sync.retry')
+						: sync.status === 'done' && typeof sync.text === 'string' ? sync.text : t('sync.idle');
+			const modeRow = h('div', { key: 'modes', className: 'dtu-modes' }, [
+				h('button', {
+					key: 'tokens',
+					type: 'button',
+					className: 'dtu-mode' + (mode === 'tokens' ? ' dtu-mode-on' : ''),
+					onClick: () => setMode('tokens')
+				}, t('heading')),
+				h('button', {
+					key: 'cost',
+					type: 'button',
+					className: 'dtu-mode' + (mode === 'cost' ? ' dtu-mode-on' : ''),
+					onClick: () => setMode('cost')
+				}, t('heading.cost')),
+				h('button', {
+					key: 'repo',
+					type: 'button',
+					className: 'dtu-mode' + (mode === 'repo' ? ' dtu-mode-on' : ''),
+					onClick: () => setMode('repo')
+				}, t('heading.repo')),
+				h('button', {
+					key: 'sync',
+					type: 'button',
+					className: 'dtu-sync' + (sync.status === 'done' ? ' dtu-sync-done' : sync.status === 'error' ? ' dtu-sync-error' : ''),
+					style: { marginLeft: 'auto' },
+					disabled: syncBusy || state.data?.scanning === true,
+					title: t('sync.tip'),
+					onClick: runSync
+				}, syncLabel)
+			]);
+
+			if (mode === 'repo') {
+				const head = h('header', { key: 'head', className: 'dtu-head' }, [
+					h('div', { key: 'title', className: 'dtu-title' }, t('heading.repo')),
+					h('div', { key: 'subtitle', className: 'dtu-note' }, t('subtitle.repo')),
+					modeRow
+				]);
+				const refresh = h('button', {
+					key: 'refresh',
+					type: 'button',
+					className: 'dtu-mode',
+					style: { marginTop: '8px' },
+					title: t('repo.tip'),
+					onClick: loadRepo
+				}, t('repo.refresh'));
+				if (repo.status === 'idle' || repo.status === 'loading') {
+					return h('section', { className: 'dtu-root dtu-repo' }, [
+						head,
+						h('div', { key: 'note', className: 'dtu-note' }, t('repo.loading'))
+					]);
+				}
+				if (repo.status === 'error') {
+					return h('section', { className: 'dtu-root dtu-repo' }, [
+						head,
+						h('div', { key: 'error', className: 'dtu-error' }, repo.error),
+						refresh
+					]);
+				}
+				const ledger = repo.data;
+				if (ledger.available !== true) {
+					return h('section', { className: 'dtu-root dtu-repo' }, [
+						head,
+						h('div', { key: 'missing', className: 'dtu-note' }, t('repo.missing', { reason: String(ledger.reason ?? '') })),
+						refresh
+					]);
+				}
+				const machines = Array.isArray(ledger.machines) ? ledger.machines : [];
+				const models = Array.isArray(ledger.models) ? ledger.models : [];
+				const repoDays = Array.isArray(ledger.days) ? ledger.days : [];
+				const share = (value) => (ledger.all.total > 0 ? ((value / ledger.all.total) * 100).toFixed(1) + '%' : '-');
+				const card = (key, title, caption, table) => h('div', { key, className: 'dtu-card' }, [
+					h('div', { key: 'head', className: 'dtu-card-head' }, h('div', { key: 'title', className: 'dtu-card-title' }, title)),
+					h('div', { key: 'body' }, table)
+				]);
+				return h('section', { className: 'dtu-root dtu-repo', 'data-locale-revision': localeRevision }, [
+					head,
+					h('div', { key: 'stats', className: 'dtu-stats' }, [
+						h(StatCard, {
+							key: 'all-tokens',
+							label: t('repo.stat.allTokens'),
+							value: formatTokens(ledger.all.total),
+							detail: t('repo.range', { from: String(ledger.firstDay ?? ''), to: String(ledger.lastDay ?? '') })
+						}),
+						h(StatCard, { key: 'all-cost', label: t('repo.stat.allCost'), value: formatCny(ledger.all.cost) }),
+						h(StatCard, { key: 'week-tokens', label: t('repo.stat.weekTokens'), value: formatTokens(ledger.week.total) }),
+						h(StatCard, { key: 'week-cost', label: t('repo.stat.weekCost'), value: formatCny(ledger.week.cost) })
+					]),
+					card('machines', t('repo.machineTitle'), t('repo.machineCaption'), h(RepoTable, {
+						caption: t('repo.machineCaption'),
+						columns: [t('repo.colMachine'), t('repo.colSessions'), t('repo.colRange'), t('repo.colSynced'), t('repo.colTokens'), t('repo.colCost')],
+						rows: machines.map((machine) => [
+							String(machine.machine ?? ''),
+							String(machine.sessions ?? 0),
+							t('repo.range', { from: String(machine.firstDay ?? ''), to: String(machine.lastDay ?? '') }),
+							String(machine.syncedAt ?? ''),
+							formatTokens(machine.total),
+							formatCny(machine.cost)
+						])
+					})),
+					card('models', t('repo.modelTitle'), t('repo.modelCaption'), h(RepoTable, {
+						caption: t('repo.modelCaption'),
+						columns: [t('col.model'), t('repo.colTokens'), t('repo.colCost'), t('repo.colShare')],
+						rows: models.map((model) => [String(model.model ?? ''), formatTokens(model.total), formatCny(model.cost), share(model.total)])
+					})),
+					card('days', t('repo.dayTitle'), t('repo.dayCaption'), h(RepoTable, {
+						caption: t('repo.dayCaption'),
+						columns: [t('repo.colDay'), t('repo.colTokens'), t('repo.colCost')],
+						rows: repoDays.map((day) => [String(day.date ?? ''), formatTokens(day.total), formatCny(day.cost)])
+					})),
+					h('div', { key: 'foot', className: 'dtu-note' }, [
+						t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(ledger.dayCount ?? repoDays.length) }),
+						refresh
+					])
+				]);
+			}
+
 			if (state.status === 'loading') {
 				return h('section', { className: 'dtu-root' }, h('div', { className: 'dtu-note' }, t('state.loading')));
 			}
@@ -1232,41 +1432,12 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			}
 			if (state.error !== null) footnotes.push(t('state.stale', { message: state.error }));
 			if (sync.status === 'error' && typeof sync.detail === 'string') footnotes.push(t('sync.retry') + '：' + sync.detail);
-			const syncLabel = data.scanning === true
-				? t('sync.scanning')
-				: syncBusy
-					? t('sync.busy')
-					: sync.status === 'error'
-						? t('sync.retry')
-						: sync.status === 'done' && typeof sync.text === 'string' ? sync.text : t('sync.idle');
 
 			return h(FmtContext.Provider, { value: fmt }, h('section', { className: 'dtu-root', 'data-locale-revision': localeRevision }, [
 				h('header', { key: 'head', className: 'dtu-head' }, [
 					h('div', { key: 'title', className: 'dtu-title' }, t(mode === 'cost' ? 'heading.cost' : 'heading')),
 					h('div', { key: 'subtitle', className: 'dtu-note' }, t(mode === 'cost' ? 'subtitle.cost' : 'subtitle', { zone })),
-				h('div', { key: 'modes', className: 'dtu-modes' }, [
-					h('button', {
-						key: 'tokens',
-						type: 'button',
-						className: 'dtu-mode' + (mode === 'tokens' ? ' dtu-mode-on' : ''),
-						onClick: () => setMode('tokens')
-					}, t('heading')),
-					h('button', {
-						key: 'cost',
-						type: 'button',
-						className: 'dtu-mode' + (mode === 'cost' ? ' dtu-mode-on' : ''),
-						onClick: () => setMode('cost')
-					}, t('heading.cost')),
-					h('button', {
-						key: 'sync',
-						type: 'button',
-						className: 'dtu-sync' + (sync.status === 'done' ? ' dtu-sync-done' : sync.status === 'error' ? ' dtu-sync-error' : ''),
-						style: { marginLeft: 'auto' },
-						disabled: syncBusy || data.scanning === true,
-						title: t('sync.tip'),
-						onClick: runSync
-					}, syncLabel)
-				])
+				modeRow
 				]),
 				h('div', { key: 'stats', className: 'dtu-stats' }, [
 					h(StatCard, {
@@ -1519,6 +1690,20 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			return await directPost('sync', signal);
 		}
 
+		/** 总账：读仓库文件，失败原因原样显示；和摘要一样留一条 RPC 退路。 */
+		async function requestRepo(ctx, signal) {
+			try {
+				return await directPost('repo', signal);
+			} catch (error) {
+				const connection = ctx.get('connection');
+				const rpc = connection === null || connection === void 0 ? void 0 : connection.rpc;
+				if (rpc !== null && rpc !== void 0 && typeof rpc.call === 'function') {
+					return rpc.call(CHANNEL, 'repo', {}, signal);
+				}
+				throw error;
+			}
+		}
+
 		async function requestSummary(ctx, signal) {
 			try {
 				return await directPost(ENDPOINT, signal);
@@ -1540,6 +1725,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const injected = () => ({
 				request: (signal) => requestSummary(ctx, signal),
 				requestSync: (signal) => requestSync(signal),
+				requestRepo: (signal) => requestRepo(ctx, signal),
 				readLocaleRevision: () => ctx.locale.getSnapshot().revision,
 				onLocaleChange: (listener) => ctx.locale.subscribe(listener)
 			});

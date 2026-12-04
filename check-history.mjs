@@ -7,7 +7,7 @@
 //          each number equals what the panel itself reports. This is what "the file is
 //          enough" means, and it is checked on both tabs (tokens and CNY).
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -263,6 +263,26 @@ for (const side of [['tokens', summary, 'total'], ['cost', summary.cost, 'total'
   assert(viewCell !== void 0 && same(rowTotal(viewCell), cellOf(file.days[file.days.length - 1].slots, 'Alpha')), 'C/' + label + ': 时段 × 模型 单元（小时 = 两个槽的同一模型相加）');
   assert(view.sessions === panel.sessions && summary.allSince !== null, 'C/' + label + ': 页脚会话数可复现');
 }
+// -- Part D: what the 总账 view reads back ---------------------------------------
+const dupe = JSON.parse(JSON.stringify(file));
+dupe.machine = 'second-box';
+writeFileSync(join(repo, 'machines', 'second-box.json'), JSON.stringify(dupe));
+// total.json is what a real sync would have rebuilt: every file in machines/, no cherry-picking.
+const machinesDir = join(repo, 'machines');
+const machineFiles = readdirSync(machinesDir).map((name) => JSON.parse(readFileSync(join(machinesDir, name), 'utf8')));
+writeFileSync(join(repo, 'total.json'), JSON.stringify(totalBody(machineFiles, '2026-12-04T20:00:00+08:00'), null, 2));
+const expectedTotal = machineFiles.reduce((acc, entry) => acc + entry.all.total, 0);
+const repoView = (await call('/repo')).value;
+assert(repoView.available === true, 'D: 总账 读得到 total.json');
+assert(repoView.machines.length === machineFiles.length && repoView.machines.every((row) => row.machine.length > 0 && row.total > 0 && typeof row.cost === 'number'), 'D: 每台机器一行，token 与花费都在');
+assert(repoView.all.total === expectedTotal, 'D: 全部时间 = 仓库里每台机器相加');
+assert(repoView.dayCount === file.days.length && repoView.days.length === Math.min(14, file.days.length), 'D: 天数与实际记录的天数一致，只回最近 14 天');
+assert(repoView.week.total > 0 && repoView.week.total <= repoView.all.total, 'D: 近 7 天是全部时间的一个子集');
+assert(repoView.models.reduce((acc, model) => acc + model.total, 0) === repoView.all.total, 'D: 按模型合计与总量一致');
+assert(repoView.machines[0].sessions === file.sessions && repoView.updatedAt !== null, 'D: 会话数与仓库更新时间带回来了');
+writeFileSync(join(checkHome, 'dsh-token-cost', 'history.json'), JSON.stringify({ repo: join(root, 'gone'), machine: CHECK_MACHINE }));
+const missing = (await call('/repo')).value;
+assert(missing.available === false && String(missing.reason).includes('仓库还没克隆'), 'D: 没有克隆时 总账 直接说清原因');
 rmSync(root, { recursive: true, force: true });
 rmSync(checkHome, { recursive: true, force: true });
 console.log(failures === 0 ? 'all history checks passed' : failures + ' check(s) failed');

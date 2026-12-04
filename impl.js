@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { historyConfig, machineBody, syncHistory } from './history.js';
+import { historyConfig, machineBody, readRepoSummary, syncHistory } from './history.js';
 
 /**
  * Host half of the token-usage bundle.
@@ -960,6 +960,29 @@ export function apply(ctx) {
     requestBody: 'buffered',
     fetch: async () => {
       const result = await syncHandler();
+      return new Response(JSON.stringify(result), {
+        status: result.ok === true ? 200 : 500,
+        headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  // The 总账 view reads the clone back: read-only, no git call, so it answers while the
+  // ledger is still scanning and on a machine that only ever pulls.
+  const repoHandler = async () => {
+    try {
+      return { ok: true, value: readRepoSummary({ repo: historyConfig().repo }) };
+    } catch (error) {
+      return { ok: false, error: { code: 'token-usage/repo-failed', message: describe(error) } };
+    }
+  };
+
+  ctx.connection.fetch.register({
+    path: `/api${CHANNEL}/repo`,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async () => {
+      const result = await repoHandler();
       return new Response(JSON.stringify(result), {
         status: result.ok === true ? 200 : 500,
         headers: { 'content-type': 'application/json' }
