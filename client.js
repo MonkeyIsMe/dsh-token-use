@@ -178,6 +178,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'repo.colCost': '花费',
 			'repo.colShare': '占比',
 			'repo.colDay': '日期',
+			'repo.heading.tokens': '所有机器总账 · Token 用量',
+			'repo.heading.cost': '所有机器总账 · 花费',
+			'repo.restart': '这个页面要重启 DSH 后才会显示总账（现在运行的 Host 还是旧版本）。',
 			'stat.week': '近 7 天',
 			'stat.average': '日均（全部时间 {days} 天）',
 			'stat.maxday': '单日最多（全部时间）',
@@ -284,6 +287,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'repo.colCost': 'Cost',
 			'repo.colShare': 'Share',
 			'repo.colDay': 'Date',
+			'repo.heading.tokens': 'All machines · Token usage',
+			'repo.heading.cost': 'All machines · Spending',
+			'repo.restart': 'Restart DSH to see the ledger here (the running Host is still the old version).',
 			'stat.week': 'Last 7 days',
 			'stat.average': 'Daily average ({days}-day span)',
 			'stat.maxday': 'Max single day (all time)',
@@ -1161,87 +1167,36 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			]);
 
 			if (mode === 'repo') {
-				const head = h('header', { key: 'head', className: 'dtu-head' }, [
+				const refresh = h('button', { key: 'refresh', type: 'button', className: 'dtu-mode', style: { marginTop: '8px' }, title: t('repo.tip'), onClick: loadRepo }, t('repo.refresh'));
+				const repoHead = (subtitle) => h('header', { key: 'head', className: 'dtu-head' }, [
 					h('div', { key: 'title', className: 'dtu-title' }, t('heading.repo')),
-					h('div', { key: 'subtitle', className: 'dtu-note' }, t('subtitle.repo')),
+					h('div', { key: 'subtitle', className: 'dtu-note' }, subtitle),
 					modeRow
 				]);
-				const refresh = h('button', {
-					key: 'refresh',
-					type: 'button',
-					className: 'dtu-mode',
-					style: { marginTop: '8px' },
-					title: t('repo.tip'),
-					onClick: loadRepo
-				}, t('repo.refresh'));
 				if (repo.status === 'idle' || repo.status === 'loading') {
-					return h('section', { className: 'dtu-root dtu-repo' }, [
-						head,
-						h('div', { key: 'note', className: 'dtu-note' }, t('repo.loading'))
-					]);
+					return h('section', { className: 'dtu-root' }, [repoHead(t('subtitle.repo')), h('div', { key: 'note', className: 'dtu-note' }, t('repo.loading'))]);
 				}
 				if (repo.status === 'error') {
-					return h('section', { className: 'dtu-root dtu-repo' }, [
-						head,
-						h('div', { key: 'error', className: 'dtu-error' }, repo.error),
-						refresh
-					]);
+					return h('section', { className: 'dtu-root' }, [repoHead(t('subtitle.repo')), h('div', { key: 'error', className: 'dtu-error' }, repo.error), refresh]);
 				}
 				const ledger = repo.data;
 				if (ledger.available !== true) {
-					return h('section', { className: 'dtu-root dtu-repo' }, [
-						head,
-						h('div', { key: 'missing', className: 'dtu-note' }, t('repo.missing', { reason: String(ledger.reason ?? '') })),
-						refresh
-					]);
+					return h('section', { className: 'dtu-root' }, [repoHead(t('subtitle.repo')), h('div', { key: 'missing', className: 'dtu-note' }, t('repo.missing', { reason: String(ledger.reason ?? '') })), refresh]);
+				}
+				if (ledger.tokens === void 0 || ledger.cost === void 0) {
+					return h('section', { className: 'dtu-root' }, [repoHead(t('subtitle.repo')), h('div', { key: 'stale', className: 'dtu-note' }, t('repo.restart')), refresh]);
 				}
 				const machines = Array.isArray(ledger.machines) ? ledger.machines : [];
-				const models = Array.isArray(ledger.models) ? ledger.models : [];
-				const repoDays = Array.isArray(ledger.days) ? ledger.days : [];
-				const share = (value) => (ledger.all.total > 0 ? ((value / ledger.all.total) * 100).toFixed(1) + '%' : '-');
-				const card = (key, title, caption, table) => h('div', { key, className: 'dtu-card' }, [
-					h('div', { key: 'head', className: 'dtu-card-head' }, h('div', { key: 'title', className: 'dtu-card-title' }, title)),
-					h('div', { key: 'body' }, table)
+				const machineLine = machines.map((machine) => String(machine.machine ?? '') + ' ' + formatTokens(machine.total) + ' / ' + formatCny(machine.cost)).join(' · ');
+				const note = h('div', { key: 'from', className: 'dtu-note' }, [
+					t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(Array.isArray(ledger.tokens.allTimeDays) ? ledger.tokens.allTimeDays.length : 0) }) + (machineLine === '' ? '' : ' · ' + machineLine),
+					h('br', { key: 'br' }),
+					refresh
 				]);
-				return h('section', { className: 'dtu-root dtu-repo', 'data-locale-revision': localeRevision }, [
-					head,
-					h('div', { key: 'stats', className: 'dtu-stats' }, [
-						h(StatCard, {
-							key: 'all-tokens',
-							label: t('repo.stat.allTokens'),
-							value: formatTokens(ledger.all.total),
-							detail: t('repo.range', { from: String(ledger.firstDay ?? ''), to: String(ledger.lastDay ?? '') })
-						}),
-						h(StatCard, { key: 'all-cost', label: t('repo.stat.allCost'), value: formatCny(ledger.all.cost) }),
-						h(StatCard, { key: 'week-tokens', label: t('repo.stat.weekTokens'), value: formatTokens(ledger.week.total) }),
-						h(StatCard, { key: 'week-cost', label: t('repo.stat.weekCost'), value: formatCny(ledger.week.cost) })
-					]),
-					card('machines', t('repo.machineTitle'), t('repo.machineCaption'), h(RepoTable, {
-						caption: t('repo.machineCaption'),
-						columns: [t('repo.colMachine'), t('repo.colSessions'), t('repo.colRange'), t('repo.colSynced'), t('repo.colTokens'), t('repo.colCost')],
-						rows: machines.map((machine) => [
-							String(machine.machine ?? ''),
-							String(machine.sessions ?? 0),
-							t('repo.range', { from: String(machine.firstDay ?? ''), to: String(machine.lastDay ?? '') }),
-							String(machine.syncedAt ?? ''),
-							formatTokens(machine.total),
-							formatCny(machine.cost)
-						])
-					})),
-					card('models', t('repo.modelTitle'), t('repo.modelCaption'), h(RepoTable, {
-						caption: t('repo.modelCaption'),
-						columns: [t('col.model'), t('repo.colTokens'), t('repo.colCost'), t('repo.colShare')],
-						rows: models.map((model) => [String(model.model ?? ''), formatTokens(model.total), formatCny(model.cost), share(model.total)])
-					})),
-					card('days', t('repo.dayTitle'), t('repo.dayCaption'), h(RepoTable, {
-						caption: t('repo.dayCaption'),
-						columns: [t('repo.colDay'), t('repo.colTokens'), t('repo.colCost')],
-						rows: repoDays.map((day) => [String(day.date ?? ''), formatTokens(day.total), formatCny(day.cost)])
-					})),
-					h('div', { key: 'foot', className: 'dtu-note' }, [
-						t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(ledger.dayCount ?? repoDays.length) }),
-						refresh
-					])
+				// 格式完全照搬 token 页与费用页：同一套卡片、同一套图、同一套表，只是数据来自仓库。
+				return h('div', { key: 'repo' }, [
+					renderBody(ledger.tokens, 'tokens', t('repo.heading.tokens'), () => t('subtitle.repo'), [], note, modeRow),
+					renderBody(ledger.cost, 'cost', t('repo.heading.cost'), () => t('subtitle.repo'), [], null, null)
 				]);
 			}
 
@@ -1255,8 +1210,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				]);
 			}
 
-			const data = state.data === null ? null : mode === 'cost' ? (state.data.cost !== void 0 ? state.data.cost : null) : state.data;
-			if (mode === 'cost' && data === null && state.data !== null) {
+			// 面板正文只依赖 (data, mode, 标题, 标语)：本机账本与仓库总账共用这一段，
+			// 「所有机器总账」页因此和 Token 用量 / 费用两页长得一模一样。
+			function renderBody(bodyData, bodyMode, bodyTitle, subtitleOf, bodyNotes, bodyExtra, bodyModes) {
+				const mode = bodyMode;
+				const fmt = mode === 'cost' ? formatCny : formatTokens;
+				const data = bodyData;
+			if (mode === 'cost' && data === null) {
 				return h('section', { className: 'dtu-root' }, [
 					h('div', { key: 'title', className: 'dtu-title' }, t('heading.cost')),
 					h('div', { key: 'legacy', className: 'dtu-note' }, t('cost.legacy'))
@@ -1422,7 +1382,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			// (the first recorded event's local day through today), the same denominator
 			// the all-time by-slot card uses.
 			const allDailyAverage = allTime.total / daysCovered;
-			const footnotes = [];
+			const footnotes = Array.isArray(bodyNotes) ? bodyNotes.slice() : [];
 			if (data.scanning === true) {
 				footnotes.push(t('state.scanning', { done: Number(data.sessions) || 0, left: Number(data.queued) || 0 }));
 			}
@@ -1435,10 +1395,11 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 
 			return h(FmtContext.Provider, { value: fmt }, h('section', { className: 'dtu-root', 'data-locale-revision': localeRevision }, [
 				h('header', { key: 'head', className: 'dtu-head' }, [
-					h('div', { key: 'title', className: 'dtu-title' }, t(mode === 'cost' ? 'heading.cost' : 'heading')),
-					h('div', { key: 'subtitle', className: 'dtu-note' }, t(mode === 'cost' ? 'subtitle.cost' : 'subtitle', { zone })),
-				modeRow
+					h('div', { key: 'title', className: 'dtu-title' }, bodyTitle),
+					h('div', { key: 'subtitle', className: 'dtu-note' }, subtitleOf(zone)),
+				bodyModes
 				]),
+				bodyExtra === null || bodyExtra === void 0 ? null : bodyExtra,
 				h('div', { key: 'stats', className: 'dtu-stats' }, [
 					h(StatCard, {
 						key: 'week',
@@ -1654,6 +1615,16 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					}, text))
 				])
 			]));
+			}
+			return renderBody(
+				state.data === null ? null : mode === 'cost' ? (state.data.cost !== void 0 ? state.data.cost : null) : state.data,
+				mode,
+				t(mode === 'cost' ? 'heading.cost' : 'heading'),
+				(zone) => t(mode === 'cost' ? 'subtitle.cost' : 'subtitle', { zone }),
+				null,
+				null,
+				modeRow
+			);
 		}
 
 		/**

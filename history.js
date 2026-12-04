@@ -54,9 +54,15 @@ function counters(bucket) {
   };
 }
 
-/** One row: token counters of the token ledger plus the CNY total of the cost ledger. */
+/** One row: token counters, plus the cost ledger in CNY (total and its three components). */
 function row(bucket, costBucket) {
-  return { ...counters(bucket), cost: money(costBucket?.total) };
+  return {
+    ...counters(bucket),
+    cost: money(costBucket?.total),
+    costInput: money(costBucket?.input),
+    costOutput: money(costBucket?.output),
+    costCache: money(costBucket?.cache)
+  };
 }
 
 function pad2(value) {
@@ -86,12 +92,12 @@ function isoAt(time) {
  * 近 7 天 are filtered sums of 'days', and every 模型 breakdown is the grouped 'models'
  * arrays. Nothing is stored twice, so nothing can disagree with itself.
  */
+
 /**
- * Read the repository back for the panel's 总账 view: read-only, no git call, no write.
- * Only the cheap aggregates come back (day, model, machine) - the half-hour rows stay in
- * the file, this view has no use for them.
+ * Read the repository back for the panel's 总账 view: the raw total.json plus one line per
+ * machine for the footnote. Read-only, no git call, no write; shape checks only.
  */
-export function readRepoSummary({ repo }) {
+export function readRepoFile({ repo }) {
   const unavailable = (reason) => ({ available: false, reason, repo });
   if (!existsSync(repo)) return unavailable('仓库还没克隆到这台电脑：' + repo);
   const totalFile = join(repo, 'total.json');
@@ -101,16 +107,6 @@ export function readRepoSummary({ repo }) {
   if (Number(total?.format) !== FORMAT) {
     return unavailable('total.json 是 format ' + String(total?.format) + '，插件只认 format ' + FORMAT + '：把插件更新到最新版');
   }
-  const days = (total.days ?? []).map((day) => ({
-    date: day.date,
-    total: Number(day.total) || 0,
-    cost: money(day.cost)
-  }));
-  const lastDate = days.length > 0 ? days[days.length - 1].date : null;
-  // Seven calendar days back from the newest day in the ledger, day-of-month arithmetic
-  // clamped at 1: a month boundary would need a real date, and the label already says 近 7 天.
-  const weekStart = lastDate === null ? null : lastDate.slice(0, 8) + pad2(Math.max(1, Number(lastDate.slice(8, 10)) - 6));
-  const inWeek = weekStart === null ? [] : days.filter((day) => day.date >= weekStart);
   const machinesDir = join(repo, 'machines');
   const machines = [];
   if (existsSync(machinesDir)) {
@@ -130,22 +126,12 @@ export function readRepoSummary({ repo }) {
     }
   }
   machines.sort((left, right) => right.total - left.total);
-  const sumOf = (rows) => ({
-    total: rows.reduce((acc, row) => acc + row.total, 0),
-    cost: money(rows.reduce((acc, row) => acc + row.cost, 0))
-  });
   return {
     available: true,
     repo,
     updatedAt: typeof total.updatedAt === 'string' ? total.updatedAt.slice(0, 16).replace('T', ' ') : null,
-    firstDay: days.length > 0 ? days[0].date : null,
-    lastDay: lastDate,
-    dayCount: days.length,
-    all: sumOf(days),
-    week: sumOf(inWeek),
-    days: days.slice(-14),
-    models: (total.models ?? []).map((model) => ({ model: model.model, total: Number(model.total) || 0, cost: money(model.cost) })),
-    machines
+    machines,
+    file: total
   };
 }
 
@@ -206,9 +192,12 @@ function addInto(bucket, source) {
   bucket.total += Number(source?.total) || 0;
   bucket.calls += Number(source?.calls) || 0;
   bucket.cost += Number(source?.cost) || 0;
+  bucket.costInput += Number(source?.costInput) || 0;
+  bucket.costOutput += Number(source?.costOutput) || 0;
+  bucket.costCache += Number(source?.costCache) || 0;
 }
 
-const emptyRow = () => ({ input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 });
+const emptyRow = () => ({ input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0, costInput: 0, costOutput: 0, costCache: 0 });
 
 /**
  * Sum every machine file into the repository's single total.json body. Recalculated in
@@ -256,7 +245,13 @@ export function totalBody(files, at) {
       addInto(modelRow, entry);
     }
   }
-  const round = (bucket) => ({ ...bucket, cost: money(bucket.cost) });
+  const round = (bucket) => ({
+    ...bucket,
+    cost: money(bucket.cost),
+    costInput: money(bucket.costInput),
+    costOutput: money(bucket.costOutput),
+    costCache: money(bucket.costCache)
+  });
   return {
     format: FORMAT,
     updatedAt: at,

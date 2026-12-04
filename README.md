@@ -167,10 +167,11 @@ icon.svg            侧栏图标
 - 子会话日志开头的父会话前缀按 `inheritedEventCount` 裁掉（`seed()`），同一份用量不会被计费两次；
   因此手工全量解日志得到的数会比面板多约 0.5% token / 1% 调用次数。
 - 面板的「48 天」是首末日跨度；仓库里的 `days` 只有有量的那几天（本机 39 行）。
-- 面板第三个页 **「所有机器总账」** 反过来读那个仓库：`readRepoSummary()` 只看 `total.json` 与
-  `machines/*.json` 的 day / model / machine 三层汇总，只读文件、不跑 git，也不碰本机账本；
-  数字是「各台电脑已经推上来的部分」，别人今天的用量要等他那边点过一次同步才算得进来。
-  路由 `POST /api/dsh-token-usage/repo`，客户端切到那个页才读一次（不跟着摘要轮询）。
+- 面板第三个页 **「所有机器总账」** 把仓库当成第二个数据源，画的还是「Token 用量」页和「费用」页：
+  Host 侧 `readRepoFile()` 读 `total.json`（只读文件，不跑 git、不动本机账本），`repoState()` 把它
+  还原成账本形状交给同一个 `aggregate()`，于是卡片、今日半小时折线、每日柱状图、时段 × 模型、
+  按模型明细与本机两页逐项一致（`check-history.mjs` Part D 就是拿它和本机 payload 对账）。
+  数字只含各台电脑已经推上来的部分；路由 `POST /api/dsh-token-usage/repo`，切到那个页才读一次。
 - 机器文件是 format 2：天 → slots（半小时，0..47）→ models，外加 format 与 sessions。半小时是面板
   最细的粒度，面板每张表都是它的汇总（小时 = 两个槽之和，时段×模型 = 按模型分组），映射表写在那个
   仓库 README 里；不存第二份数据，版本不符的机器文件会在同步开始时被指名拒绝，免得把别人的账算错。

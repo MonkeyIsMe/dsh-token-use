@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { historyConfig, machineBody, readRepoSummary, syncHistory } from './history.js';
+import { historyConfig, machineBody, readRepoFile, syncHistory } from './history.js';
 
 /**
  * Host half of the token-usage bundle.
@@ -864,6 +864,67 @@ export function apply(ctx) {
     };
   }
 
+  /**
+   * Rebuild a fold-like state from the repository's total.json so aggregate() can shape it:
+   * the panel's 总账 view is then literally the same components fed the same payload.
+   */
+  function repoState(file, pick) {
+    const number = (value) => Number(value) || 0;
+    const sum = (target, source) => {
+      target.input += number(pick === 'cost' ? source.costInput : source.input);
+      target.output += number(pick === 'cost' ? source.costOutput : source.output);
+      target.cache += number(pick === 'cost' ? source.costCache : source.cache);
+      target.total += number(pick === 'cost' ? source.cost : source.total);
+      target.calls += number(source.calls);
+    };
+    const sumModel = (models, source) => {
+      const row = models.get(source.model) ?? emptyBucket();
+      sum(row, source);
+      models.set(source.model, row);
+    };
+    const totals = new Map();
+    const allDays = new Map();
+    const allModels = new Map();
+    const allSlots = [];
+    for (let hour = 0; hour < 24; hour += 1) allSlots.push({ ...emptyBucket(), models: new Map() });
+    const allHalfSlots = [];
+    for (let slot = 0; slot < 48; slot += 1) allHalfSlots.push(emptyBucket());
+    for (const day of Array.isArray(file.days) ? file.days : []) {
+      const slots = new Map();
+      const dayBucket = { ...emptyBucket(), models: new Map() };
+      sum(dayBucket, day);
+      const rolled = allDays.get(day.date) ?? { ...emptyBucket(), models: new Map() };
+      sum(rolled, day);
+      allDays.set(day.date, rolled);
+      for (const slot of Array.isArray(day.slots) ? day.slots : []) {
+        const bucket = { ...emptyBucket(), models: new Map() };
+        sum(bucket, slot);
+        for (const model of Array.isArray(slot.models) ? slot.models : []) {
+          sumModel(bucket.models, model);
+          sumModel(dayBucket.models, model);
+          const allModel = allModels.get(model.model) ?? emptyBucket();
+          sum(allModel, model);
+          allModels.set(model.model, allModel);
+          sumModel(allSlots[Math.floor(slot.slot / 2)].models, model);
+        }
+        sum(allSlots[Math.floor(slot.slot / 2)], slot);
+        sum(allHalfSlots[slot.slot], slot);
+        const hour = String(Math.floor(slot.slot / 2)).padStart(2, '0');
+        slots.set(day.date + 'T' + hour + ':' + (slot.slot % 2 === 0 ? '00' : '30'), bucket);
+      }
+      totals.set(day.date, slots);
+    }
+    const firstDay = typeof file.firstDay === 'string' ? file.firstDay : null;
+    return {
+      totals,
+      allDays,
+      allModels,
+      allSlots,
+      allHalfSlots,
+      firstTime: firstDay === null ? Number.NaN : Date.parse(firstDay + 'T00:00:00')
+    };
+  }
+
   // Live append feed: counts every session's usage as it commits, and keeps the
   // pre-attach backlog of an unseen session queued for one exact-once log read.
   ctx.on('session/event', (session, event) => {
@@ -971,7 +1032,20 @@ export function apply(ctx) {
   // ledger is still scanning and on a machine that only ever pulls.
   const repoHandler = async () => {
     try {
-      return { ok: true, value: readRepoSummary({ repo: historyConfig().repo }) };
+      const read = readRepoFile({ repo: historyConfig().repo });
+      if (read.available !== true) return { ok: true, value: read };
+      const payload = (pick) => {
+        const body = aggregate(repoState(read.file, pick));
+        body.sessions = Number(read.file.sessions) || 0;
+        body.scanning = false;
+        body.queued = 0;
+        body.problem = null;
+        return body;
+      };
+      return {
+        ok: true,
+        value: { available: true, repo: read.repo, updatedAt: read.updatedAt, machines: read.machines, tokens: payload('tokens'), cost: payload('cost') }
+      };
     } catch (error) {
       return { ok: false, error: { code: 'token-usage/repo-failed', message: describe(error) } };
     }

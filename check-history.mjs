@@ -263,23 +263,31 @@ for (const side of [['tokens', summary, 'total'], ['cost', summary.cost, 'total'
   assert(viewCell !== void 0 && same(rowTotal(viewCell), cellOf(file.days[file.days.length - 1].slots, 'Alpha')), 'C/' + label + ': 时段 × 模型 单元（小时 = 两个槽的同一模型相加）');
   assert(view.sessions === panel.sessions && summary.allSince !== null, 'C/' + label + ': 页脚会话数可复现');
 }
-// -- Part D: what the 总账 view reads back ---------------------------------------
-const dupe = JSON.parse(JSON.stringify(file));
-dupe.machine = 'second-box';
-writeFileSync(join(repo, 'machines', 'second-box.json'), JSON.stringify(dupe));
-// total.json is what a real sync would have rebuilt: every file in machines/, no cherry-picking.
-const machinesDir = join(repo, 'machines');
-const machineFiles = readdirSync(machinesDir).map((name) => JSON.parse(readFileSync(join(machinesDir, name), 'utf8')));
-writeFileSync(join(repo, 'total.json'), JSON.stringify(totalBody(machineFiles, '2026-12-04T20:00:00+08:00'), null, 2));
-const expectedTotal = machineFiles.reduce((acc, entry) => acc + entry.all.total, 0);
+// -- Part D: the 总账 payload is the panel payload, built from the repository ---------
+const totalFile = join(repo, 'total.json');
+writeFileSync(totalFile, JSON.stringify(totalBody([file], '2026-12-04T20:00:00+08:00'), null, 2));
 const repoView = (await call('/repo')).value;
-assert(repoView.available === true, 'D: 总账 读得到 total.json');
-assert(repoView.machines.length === machineFiles.length && repoView.machines.every((row) => row.machine.length > 0 && row.total > 0 && typeof row.cost === 'number'), 'D: 每台机器一行，token 与花费都在');
-assert(repoView.all.total === expectedTotal, 'D: 全部时间 = 仓库里每台机器相加');
-assert(repoView.dayCount === file.days.length && repoView.days.length === Math.min(14, file.days.length), 'D: 天数与实际记录的天数一致，只回最近 14 天');
-assert(repoView.week.total > 0 && repoView.week.total <= repoView.all.total, 'D: 近 7 天是全部时间的一个子集');
-assert(repoView.models.reduce((acc, model) => acc + model.total, 0) === repoView.all.total, 'D: 按模型合计与总量一致');
-assert(repoView.machines[0].sessions === file.sessions && repoView.updatedAt !== null, 'D: 会话数与仓库更新时间带回来了');
+assert(repoView.available === true && repoView.tokens !== void 0 && repoView.cost !== void 0, 'D: 总账 返回与本机面板同形的两套数据');
+const tokens = repoView.tokens;
+const spend = repoView.cost;
+const close = (left, right) => Math.abs(Number(left) - Number(right)) < 0.02;
+assert(tokens.allTime.total === summary.allTime.total, 'D/tokens: 全部时间 与 Token 用量页同值');
+assert(tokens.allTimeDays.length === summary.allTimeDays.length && tokens.allTimeDays.every((row, index) => row.key === summary.allTimeDays[index].key && row.total === summary.allTimeDays[index].total), 'D/tokens: 每日 × 模型（合计）逐日一致');
+assert(tokens.days.length === summary.days.length && tokens.days.every((row, index) => row.key === summary.days[index].key && row.total === summary.days[index].total), 'D/tokens: 近 7 天柱状图逐日一致');
+assert(tokens.byModel.length === summary.byModel.length && tokens.byModel.every((row, index) => row.model === summary.byModel[index].model && row.total === summary.byModel[index].total), 'D/tokens: 近 7 天按模型一致');
+assert(tokens.allTimeByModel.length === summary.allTimeByModel.length && tokens.allTimeByModel.every((row, index) => row.model === summary.allTimeByModel[index].model && row.total === summary.allTimeByModel[index].total), 'D/tokens: 全部时间按模型一致');
+assert(tokens.hours.length === 24 && tokens.halfHours.length === 48 && tokens.hourOfDayAll.length === 24 && tokens.halfOfDayAll.length === 48, 'D/tokens: 今日 24 行 / 48 槽 / 24 时段 / 48 对比线都在');
+assert(tokens.hours.every((row, index) => row.total === summary.hours[index].total), 'D/tokens: 今日 24 小时行一致');
+assert(tokens.halfHours.every((row, index) => row.total === summary.halfHours[index].total), 'D/tokens: 今日 48 个半小时槽一致');
+assert(tokens.hourOfDayAll.every((row, index) => row.total === summary.hourOfDayAll[index].total), 'D/tokens: 各时段用量一致');
+assert(tokens.halfOfDayAll.every((row, index) => row.total === summary.halfOfDayAll[index].total), 'D/tokens: 同时段日均对比线一致');
+assert(tokens.hours[9].models.length > 0 && tokens.hours[9].models[0].model !== void 0, 'D/tokens: 时段 × 模型 单元带了模型');
+assert(tokens.sessions === file.sessions && tokens.scanning === false && tokens.queued === 0, 'D/tokens: 会话数取仓库值、不显示扫描中');
+assert(close(spend.allTime.total, summary.cost.allTime.total), 'D/cost: 全部时间花费与费用页同值');
+assert(close(spend.allTime.input + spend.allTime.cache + spend.allTime.output, spend.allTime.total), 'D/cost: 输入/缓存/输出 三个费用分量加得出合计');
+assert(close(spend.allTimeByModel.reduce((acc, row) => acc + row.total, 0), spend.allTime.total), 'D/cost: 按模型花费加得出合计');
+assert(close(spend.hours.reduce((acc, row) => acc + row.total, 0), spend.today.total), 'D/cost: 今日 24 小时加得出今日卡');
+assert(spend.hours.length === 24 && spend.halfHours.length === 48, 'D/cost: 费用页的图也有 24/48 段');
 writeFileSync(join(checkHome, 'dsh-token-cost', 'history.json'), JSON.stringify({ repo: join(root, 'gone'), machine: CHECK_MACHINE }));
 const missing = (await call('/repo')).value;
 assert(missing.available === false && String(missing.reason).includes('仓库还没克隆'), 'D: 没有克隆时 总账 直接说清原因');
