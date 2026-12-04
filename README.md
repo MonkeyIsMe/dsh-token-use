@@ -176,7 +176,8 @@ icon.svg            侧栏图标
   最细的粒度，面板每张表都是它的汇总（小时 = 两个槽之和，时段×模型 = 按模型分组），映射表写在那个
   仓库 README 里；不存第二份数据，版本不符的机器文件会在同步开始时被指名拒绝，免得把别人的账算错。
 - 不做系统通知、不导出 CSV —— 面板内查看；历史数据看那个仓库的 JSON。
-- 自检：`node check-pricing.cjs`（计费核心）与 `node check-history.mjs`（51 项：A 格式与求和、B 真 git 往返、
+- 自检：`node check-client.mjs`（client.js 能否装载并导出）、`node check-pricing.cjs`（计费核心）、
+  `node check-history.mjs`（72 项：A 格式与求和、B 真 git 往返、
   C 与面板逐项对齐 —— Part C 把「只用 JSON 重算出的面板数字」与「面板实际数字」在 token 页、费用页各
   比 13 项，这就是「文件里的数据够不够画每张表每张图」的验收）。
 

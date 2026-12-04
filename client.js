@@ -1406,9 +1406,11 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				h('header', { key: 'head', className: 'dtu-head' }, [
 					h('div', { key: 'title', className: 'dtu-title' }, bodyTitle),
 					h('div', { key: 'subtitle', className: 'dtu-note' }, subtitleOf(zone)),
-				bodyModes
+				bodyModes,
+				// 子页切换放进 header 里面：section 的子元素个数与顺序必须和本机两页一模一样，
+				// 否则宽屏那套 nth-child 网格规则会把卡片挪位置（之前就是这样错位的）。
+				bodyExtra === null || bodyExtra === void 0 ? null : bodyExtra
 				]),
-				bodyExtra === null || bodyExtra === void 0 ? null : bodyExtra,
 				h('div', { key: 'stats', className: 'dtu-stats' }, [
 					h(StatCard, {
 						key: 'week',
