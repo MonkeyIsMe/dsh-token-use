@@ -505,11 +505,11 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const width = fill && box !== null && box.w > 60 && box.h > 60
 				? Math.max(CHART_WIDTH, Math.round(height * box.w / box.h))
 				: CHART_WIDTH;
-			// No y-axis tick labels are drawn, so the plot spans the full viewBox; the two average
-			// labels keep their own inset so they never sit on the card's border.
-			const padLeft = 0;
-			const padRight = 0;
-			const labelPad = 14;
+			// The plot keeps a deliberate 15% margin on each side of the card, and the two average
+			// labels sit at the plot's own edges so they read as part of it.
+			const sidePad = Math.round(width * 0.15);
+			const padLeft = sidePad;
+			const padRight = sidePad;
 			const padTop = 46;
 			const padBottom = 38;
 			const innerW = width - padLeft - padRight;
@@ -596,7 +596,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				// ever reach it, so it never overlaps regardless of day totals.
 				children.push(h('text', {
 					key: 'avg-label',
-					x: labelPad,
+					x: padLeft,
 					y: 14,
 					textAnchor: 'start',
 					className: 'dtu-avg-label'
@@ -608,7 +608,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				// Right side of the same reserved top row, so the two labels never collide.
 				children.push(h('text', {
 					key: 'avg2-label',
-					x: width - labelPad,
+					x: padLeft + innerW,
 					y: 14,
 					textAnchor: 'end',
 					className: 'dtu-avg2-label'
