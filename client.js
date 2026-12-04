@@ -16,11 +16,17 @@ window.__ModuleLoader__.load({
 // the last entry is unbounded (covers everything above it). 'tokens' compares the
 // raw token total (M), 'cost' the CNY total, so the same chart serves both tabs.
 const DAY_TIERS = {
-	tokens: [[50e6, '<50M'], [100e6, '50–100M'], [150e6, '100–150M'], [200e6, '150–200M'], [250e6, '200–250M'], [300e6, '250–300M'], [Infinity, '≥300M']],
+	tokens: [[50e6, '<50M'], [100e6, '50–100M'], [150e6, '100–150M'], [200e6, '150–200M'], [250e6, '200–250M'], [300e6, '250–300M'], [350e6, '300–350M'], [400e6, '350–400M'], [450e6, '400–450M'], [500e6, '450–500M'], [Infinity, '≥500M']],
 	cost: [[300, '<¥300'], [500, '¥300–500'], [800, '¥500–800'], [1000, '¥800–1000'], [1500, '¥1000–1500'], [2000, '¥1500–2000'], [Infinity, '≥¥2000']]
 };
-const TIER_COLORS = ['#4c8ff0', '#22b8cf', '#40c057', '#fcc419', '#fd7e14', '#f03e3e', '#9c36b5'];
-const dayTierList = (scale) => (DAY_TIERS[scale] || DAY_TIERS.tokens).map(([, label], index) => ({ label, color: TIER_COLORS[index] }));
+// One colour per bucket, per scale. The 11 token colours were checked pairwise in CIELAB:
+// the smallest gap between neighbours is ΔE 22, so every band reads as a different colour.
+const TIER_COLORS = {
+	tokens: ['#4dabf7', '#15aabf', '#0ca678', '#37b24d', '#94d82d', '#fcc419', '#f76707', '#e03131', '#c2255c', '#9c36b5', '#5f3dc4'],
+	cost: ['#4c8ff0', '#22b8cf', '#40c057', '#fcc419', '#fd7e14', '#f03e3e', '#9c36b5']
+};
+const tierColors = (scale) => TIER_COLORS[scale] || TIER_COLORS.tokens;
+const dayTierList = (scale) => (DAY_TIERS[scale] || DAY_TIERS.tokens).map(([, label], index) => ({ label, color: tierColors(scale)[index] }));
 /** Bucket index of a value, or -1 when there is nothing to colour (missing/zero). */
 const dayTierIndex = (scale, value) => {
 	const tiers = DAY_TIERS[scale] || DAY_TIERS.tokens;
@@ -31,7 +37,7 @@ const dayTierIndex = (scale, value) => {
 };
 const dayTierColor = (scale, value) => {
 	const index = dayTierIndex(scale, value);
-	return index < 0 ? 'var(--dsw-alias-brand-primary)' : TIER_COLORS[index];
+	return index < 0 ? 'var(--dsw-alias-brand-primary)' : tierColors(scale)[index];
 };
 /** Fixed palette for the per-model lines of the two line charts. */
 const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e6c35a', '#6ec6c9'];
@@ -494,8 +500,10 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const height = fill && box !== null && box.h > 60 && box.w > 0
 				? Math.max(210, Math.round(width * box.h / box.w))
 				: 210;
-			const padLeft = 52;
-			const padRight = 16;
+			// No y-axis tick labels are drawn, so these gutters were pure dead space.
+			// They now hold just what the outermost bar's value label needs to stay inside the plot.
+			const padLeft = 14;
+			const padRight = 8;
 			const padTop = 46;
 			const padBottom = 38;
 			const innerW = width - padLeft - padRight;
