@@ -49,6 +49,10 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		'.dtu-modes{display:flex;gap:6px;margin-top:6px}',
 		'.dtu-mode{border:.5px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-tertiary);border-radius:8px;padding:3px 12px;font-size:12px;cursor:pointer;font-family:inherit}',
 		'.dtu-mode-on{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;font-weight:600}',
+		'.dtu-sync{border:.5px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:8px;padding:3px 12px;font-size:12px;cursor:pointer;font-family:inherit;white-space:nowrap}',
+		'.dtu-sync:disabled{cursor:default;opacity:.6}',
+		'.dtu-sync-done{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}',
+		'.dtu-sync-error{color:#e5484d;border-color:#e5484d}',
 			'.dtu-title{font-size:14px;line-height:20px;font-weight:600}',
 			'.dtu-note{color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px}',
 			'.dtu-error{color:var(--dsw-alias-state-error-primary);font-size:13px;line-height:20px}',
@@ -201,6 +205,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'state.problem': '最近一次读取出错：{message}',
 			'state.stale': '刷新失败：{message}（显示上次结果）',
 			'state.updated': '更新于 {time} · 时区 {zone}',
+			'sync.idle': '同步到仓库',
+			'sync.busy': '同步中…',
+			'sync.scanning': '正在扫描历史',
+			'sync.done': '已同步 {commit} · 当天 {cost}',
+			'sync.uptodate': '已是最新',
+			'sync.retry': '同步失败，重试',
+			'sync.tip': '写入 machines/<机器名>.json 与 total.json，提交并推送',
 			'chart.day.aria': '近 7 天每日 token 用量柱状图：含全部时间与近 7 天两条日均参考线',
 			'chart.hour.aria': '今日每半小时 token 用量折线图：总量与各模型，含全部时间同时段半小时日均对比线与峰值时段标注',
 			'dow.0': '周日',
@@ -274,6 +285,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'state.problem': 'Last read failed: {message}',
 			'state.stale': 'Refresh failed: {message} (showing the previous reading)',
 			'state.updated': 'Updated {time} · time zone {zone}',
+			'sync.idle': 'Sync to repo',
+			'sync.busy': 'Syncing…',
+			'sync.scanning': 'Scanning history',
+			'sync.done': 'Synced {commit} · {cost} today',
+			'sync.uptodate': 'Already up to date',
+			'sync.retry': 'Sync failed, retry',
+			'sync.tip': 'Write machines/<machine>.json and total.json, then commit and push',
 			'chart.day.aria': 'Bar chart of daily token usage over the last seven days, with all-time and 7-day average guide lines',
 			'chart.hour.aria': 'Line chart of token usage per 30 minutes today: overall total and per-model lines, with an all-time per-slot average line and a peak slot mark',
 			'dow.0': 'Sun',
@@ -966,6 +984,25 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const onLocaleChange = props.onLocaleChange;
 			const [localeRevision, setLocaleRevision] = React.useState(() => readLocaleRevision());
 			const [state, setState] = React.useState({ status: 'loading', data: null, error: null });
+			const [sync, setSync] = React.useState({ status: 'idle', text: null, detail: null });
+			const requestSync = props.requestSync;
+			const syncBusy = sync.status === 'busy';
+			const runSync = async () => {
+				if (syncBusy) return;
+				setSync({ status: 'busy', text: null, detail: null });
+				try {
+					const value = await requestSync();
+					const latest = value !== null && typeof value === 'object' ? value.latest : null;
+					const changed = value === null || typeof value !== 'object' || value.changed !== false;
+					setSync({
+						status: 'done',
+						text: changed ? t('sync.done', { commit: String(value?.commit ?? ''), cost: formatCny(latest?.cost ?? 0) }) : t('sync.uptodate'),
+						detail: null
+					});
+				} catch (error) {
+					setSync({ status: 'error', text: null, detail: error instanceof Error ? error.message : String(error) });
+				}
+			};
 			const requestRef = React.useRef(request);
 			requestRef.current = request;
 
@@ -1194,6 +1231,14 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				footnotes.push(t('state.problem', { message: data.problem }));
 			}
 			if (state.error !== null) footnotes.push(t('state.stale', { message: state.error }));
+			if (sync.status === 'error' && typeof sync.detail === 'string') footnotes.push(t('sync.retry') + '：' + sync.detail);
+			const syncLabel = data.scanning === true
+				? t('sync.scanning')
+				: syncBusy
+					? t('sync.busy')
+					: sync.status === 'error'
+						? t('sync.retry')
+						: sync.status === 'done' && typeof sync.text === 'string' ? sync.text : t('sync.idle');
 
 			return h(FmtContext.Provider, { value: fmt }, h('section', { className: 'dtu-root', 'data-locale-revision': localeRevision }, [
 				h('header', { key: 'head', className: 'dtu-head' }, [
@@ -1211,7 +1256,16 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 						type: 'button',
 						className: 'dtu-mode' + (mode === 'cost' ? ' dtu-mode-on' : ''),
 						onClick: () => setMode('cost')
-					}, t('heading.cost'))
+					}, t('heading.cost')),
+					h('button', {
+						key: 'sync',
+						type: 'button',
+						className: 'dtu-sync' + (sync.status === 'done' ? ' dtu-sync-done' : sync.status === 'error' ? ' dtu-sync-error' : ''),
+						style: { marginLeft: 'auto' },
+						disabled: syncBusy || data.scanning === true,
+						title: t('sync.tip'),
+						onClick: runSync
+					}, syncLabel)
 				])
 				]),
 				h('div', { key: 'stats', className: 'dtu-stats' }, [
@@ -1436,8 +1490,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		 * plain same-origin POST rides the Host/Origin fence and browser authentication
 		 * of that transport instead of a dedicated RPC channel.
 		 */
-		async function directCall(signal) {
-			const response = await fetch(`/api${CHANNEL}/${ENDPOINT}`, {
+		/** One same-origin POST to a Host endpoint; the {ok, value} envelope is unwrapped. */
+		async function directPost(endpoint, signal) {
+			const response = await fetch(`/api${CHANNEL}/${endpoint}`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: '{}',
@@ -1447,21 +1502,26 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			try {
 				envelope = await response.json();
 			} catch {
-				throw new Error(`transport failure for ${CHANNEL}/${ENDPOINT}: HTTP ${response.status}`);
+				throw new Error(`transport failure for ${CHANNEL}/${endpoint}: HTTP ${response.status}`);
 			}
 			if (envelope === null || typeof envelope !== 'object') {
-				throw new Error(`unexpected response for ${CHANNEL}/${ENDPOINT}`);
+				throw new Error(`unexpected response for ${CHANNEL}/${endpoint}`);
 			}
 			if (envelope.ok !== true) {
 				const detail = envelope.error !== null && typeof envelope.error === 'object' ? envelope.error.message : void 0;
-				throw new Error(typeof detail === 'string' ? detail : `transport failure for ${CHANNEL}/${ENDPOINT}: HTTP ${response.status}`);
+				throw new Error(typeof detail === 'string' ? detail : `transport failure for ${CHANNEL}/${endpoint}: HTTP ${response.status}`);
 			}
 			return envelope.value;
 		}
 
+		/** Manual sync: one shot, no RPC fallback — a failure shows on the panel verbatim. */
+		async function requestSync(signal) {
+			return await directPost('sync', signal);
+		}
+
 		async function requestSummary(ctx, signal) {
 			try {
-				return await directCall(signal);
+				return await directPost(ENDPOINT, signal);
 			} catch (error) {
 				const connection = ctx.get('connection');
 				const rpc = connection === null || connection === void 0 ? void 0 : connection.rpc;
@@ -1479,6 +1539,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const t = ctx.locale.bind(NS);
 			const injected = () => ({
 				request: (signal) => requestSummary(ctx, signal),
+				requestSync: (signal) => requestSync(signal),
 				readLocaleRevision: () => ctx.locale.getSnapshot().revision,
 				onLocaleChange: (listener) => ctx.locale.subscribe(listener)
 			});

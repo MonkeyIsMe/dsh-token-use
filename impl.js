@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { historyConfig, machineBody, syncHistory } from './history.js';
 
 /**
  * Host half of the token-usage bundle.
@@ -33,6 +34,8 @@ const TIME_BUDGET_MS = 2_000;
 const REFRESH_INTERVAL_MS = 15_000;
 /** Retained 30-minute buckets per session. */
 const MAX_BUCKETS_PER_SESSION = 48 * (WINDOW_DAYS + 2);
+/** Give the background corpus warm-up this long before leaving the backlog to the panel. */
+const WARM_TIMEOUT_MS = 10 * 60_000;
 
 // `sessionQuery` reads the persisted corpus for the cold backlog; `connection` carries
 // the exact Fetch-route registry that publishes the summary under /api.
@@ -455,6 +458,11 @@ export function apply(ctx) {
   for (let hour = 0; hour < 24; hour += 1) allSlotsC.push(makeBucket());
   const allHalfSlotsC = [];
   for (let slot = 0; slot < 48; slot += 1) allHalfSlotsC.push(emptyBucket());
+  /** All-time per-day-per-hour ledgers (key `YYYY-MM-DDTHH`) with per-model detail.
+   *  Only the history sync reads them: aggregate() never carries them, so the panel
+   *  payload and its rendering stay exactly as they were. */
+  const allDayHours = new Map();
+  const allDayHoursC = new Map();
   loadTables(ctx);
 
   let reading = false;
@@ -545,6 +553,29 @@ export function apply(ctx) {
     const allDayC = allDaysC.get(allDayKey) ?? emptyBucket();
     addCost(allDayC, cost, peak);
     allDaysC.set(allDayKey, allDayC);
+    // All-time per-day-per-hour ledgers: what the history sync writes (see allDayHours).
+    const dayHourKey = `${allDayKey}T${pad2(new Date(time).getHours())}`;
+    const dayHour = allDayHours.get(dayHourKey) ?? makeBucket();
+    dayHour.input += input;
+    dayHour.output += output;
+    dayHour.cache += cache;
+    dayHour.total += total;
+    dayHour.calls += 1;
+    if (peak) dayHour.peak += total; else dayHour.offPeak += total;
+    const dayHourModel = dayHour.models.get(model) ?? emptyBucket();
+    dayHourModel.input += input;
+    dayHourModel.output += output;
+    dayHourModel.cache += cache;
+    dayHourModel.total += total;
+    dayHourModel.calls += 1;
+    dayHour.models.set(model, dayHourModel);
+    allDayHours.set(dayHourKey, dayHour);
+    const dayHourC = allDayHoursC.get(dayHourKey) ?? makeBucket();
+    addCost(dayHourC, cost, peak);
+    const dayHourModelC = dayHourC.models.get(model) ?? emptyBucket();
+    addCost(dayHourModelC, cost, peak);
+    dayHourC.models.set(model, dayHourModelC);
+    allDayHoursC.set(dayHourKey, dayHourC);
     // All-time per-hour-of-day ledger for the by-slot overview card.
     const slotDate = new Date(time);
     const hod = allSlots[slotDate.getHours()];
@@ -877,4 +908,85 @@ export function apply(ctx) {
       });
     }
   });
+
+  /** All-time row of one ledger: the sum aggregate() reports as `allTime`. */
+  function totalOf(models) {
+    const bucket = emptyBucket();
+    for (const counts of models.values()) {
+      bucket.input += counts.input;
+      bucket.output += counts.output;
+      bucket.cache += counts.cache;
+      bucket.total += counts.total;
+      bucket.calls += counts.calls;
+      bucket.peak += counts.peak;
+      bucket.offPeak += counts.offPeak;
+    }
+    return bucket;
+  }
+
+  /** One machine file body, built from the ledgers the panel already folds. */
+  function historyBody(machine) {
+    return machineBody({
+      machine,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ledger: {
+        tokens: { days: allDays, dayHours: allDayHours, models: allModels, all: totalOf(allModels) },
+        cost: { days: allDaysC, dayHours: allDayHoursC, models: allModelsC, all: totalOf(allModelsC) }
+      }
+    });
+  }
+
+  // The panel's 同步 button is the only trigger: this handler writes this machine's
+  // file, rebuilds total.json and pushes the clone, then reports the commit back.
+  const syncHandler = async () => {
+    if (queue.length > 0 || reading) {
+      return { ok: false, error: { code: 'token-usage/scanning', message: `历史还在扫描（剩 ${Math.max(queue.length, 1)} 个会话），扫完再点一次` } };
+    }
+    try {
+      const { repo, machine } = historyConfig();
+      return { ok: true, value: await syncHistory({ repo, machine, body: historyBody(machine) }) };
+    } catch (error) {
+      return { ok: false, error: { code: 'token-usage/sync-failed', message: describe(error) } };
+    }
+  };
+
+  ctx.connection.fetch.register({
+    path: `/api${CHANNEL}/sync`,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async () => {
+      const result = await syncHandler();
+      return new Response(JSON.stringify(result), {
+        status: result.ok === true ? 200 : 500,
+        headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  // Fold the whole corpus into the ledgers shortly after activation, so the first click
+  // of 同步 is already complete. This only reads logs: nothing is written, committed or
+  // pushed until the button is pressed.
+  const warmStartedAt = Date.now();
+  let warming = false;
+  const warmTimer = setInterval(async () => {
+    if (warming) return;
+    warming = true;
+    try {
+      if ((queue.length === 0 && !reading && read.size > 0) || Date.now() - warmStartedAt > WARM_TIMEOUT_MS) {
+        clearInterval(warmTimer);
+        return;
+      }
+      await collect();
+    } catch (error) {
+      problem = describe(error);
+      clearInterval(warmTimer);
+    } finally {
+      warming = false;
+    }
+  }, 500);
+  try {
+    ctx.on('dispose', () => clearInterval(warmTimer));
+  } catch {
+    // A Host without the fiber dispose event drops the timer with the process.
+  }
 }

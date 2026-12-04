@@ -72,10 +72,14 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.1.0**，在设置�
 
 ## 接口（跨端契约）
 
-- 通道：`/dsh-token-usage`，端点 `summary`。
-- 路由：`POST /api/dsh-token-usage/summary`（挂在 `ctx.connection.fetch.register` 上，
-  所以自动继承 `/api` 的 Host/Origin 围栏与浏览器鉴权）。
-- 响应：`{ ok: true, value: <summary> }`，失败为 `{ ok: false, error: { code, message } }`，HTTP 500。
+- 通道：`/dsh-token-usage`，端点 `summary` 与 `sync`。
+- 路由：`POST /api/dsh-token-usage/summary`、`POST /api/dsh-token-usage/sync`（都挂在
+  `ctx.connection.fetch.register` 上，所以自动继承 `/api` 的 Host/Origin 围栏与浏览器鉴权）。
+- 响应：`{ ok: true, value: <summary|syncResult> }`，失败为 `{ ok: false, error: { code, message } }`，HTTP 500。
+- `sync` 只被面板的「同步到仓库」按钮调用；`scanning` 期间它直接返回
+  `token-usage/scanning`，不回退、不排队。
+- sync 的返回：`{ changed, commit, machine, repo, syncedAt, latest, all }`；
+  `changed: false` 表示数字没变、仓库里没有产生提交。
 
 **summary 的字段**（Client 端读的全部内容）：
 
@@ -122,10 +126,44 @@ icon.svg            侧栏图标
 
 见 [ADAPT.md](./ADAPT.md)。
 
+## 同步到仓库（手动按钮）
+
+面板右上角有一个 **「同步到仓库」** 按钮，是唯一的同步触发方式：没有定时任务，也没有
+后台写盘——不点它，仓库不会有任何改动。它一次做完 6 步（`history.js`）：
+
+1. `git fetch` + `git status --porcelain`（工作区不干净就停下，原样报错）；
+2. `git pull --ff-only`；
+3. 写 `machines/<机器名>.json`（数据没变则保留原 `syncedAt`，不产生改动）；
+4. 从 `machines/*.json` 重算 `total.json`；
+5. `git add` + `git commit`；
+6. `git push origin HEAD`。
+
+按钮状态：`正在扫描历史`（禁用，等全量账本扫完）→ `同步中…` → `已同步 <短号> · 当天 ¥x.xxxx`
+或 `已是最新`；失败时按钮变红并把 git 原文显示在面板底部。
+
+配置：`~/.dsh/dsh-token-cost/history.json`（不进任何仓库）
+
+```json
+{ "repo": "E:\\代码\\dsh\\repos\\dsh-token-cost-history", "machine": "csu-lab-402" }
+```
+
+- `repo` 缺省是 `$DSH_HOME` 旁边的 `repos/dsh-token-cost-history`；`machine` 缺省是主机名。
+- 文件格式与「怎么加一台新电脑」写在那个仓库的 README 里。
+
+**账本新增了两层**：`allDayHours` / `allDayHoursC`（全时段按「某天某小时」+ 模型，`fold()` 里
+与 `allDays` 同处累加）。它们**不进 `aggregate()`**，所以面板每 10 秒轮询的 payload 大小与
+渲染完全不变，只有同步按钮读它们。
+
+**开机预热扫描**：`apply()` 末尾每 500 ms 调一次 `collect()`，把全量日志（本机 737 份，约
+60–90 秒）读进内存后就停。它只读日志，不写任何文件——目的是让第一次点按钮时数字就是完整的；
+没扫完时按钮是禁用的（`data.scanning`）。
+
 ## 已知边界
 
-- 只统计**本机**日志；两台机器各自算各自的，本仓库不做数据同步。
-- 不做系统通知、不导出 CSV —— 面板内查看。
+- 只统计**本机**日志；每台机器各自算各自的，跨机器的汇总靠 `dsh-token-cost-history` 里的
+  `machines/*.json` 与 `total.json`（由上面那个按钮生成）。
+- 不做系统通知、不导出 CSV —— 面板内查看；历史数据看那个仓库的 JSON。
+- 自检：`node check-pricing.cjs`（计费核心）与 `node check-history.mjs`（格式/求和/git 流程）。
 
 ---
 

@@ -1,0 +1,256 @@
+/**
+ * History half of the token panel: turn the Host's ledgers into
+ * `machines/<machine>.json` plus the summed `total.json`, then commit and push the
+ * local clone. The panel's 同步 button is the only caller, so nothing here runs on a
+ * timer — no background write and no scheduled push.
+ *
+ * File shapes are documented in the history repository's README.md; this module is the
+ * only writer of `machines/<machine>.json` and `total.json`.
+ */
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const HOME = process.env.DSH_HOME !== undefined && process.env.DSH_HOME !== '' ? process.env.DSH_HOME : join(homedir(), '.dsh');
+/** The sibling clone: `<home parent>/repos/dsh-token-cost-history`. */
+const DEFAULT_REPO = join(dirname(HOME), 'repos', 'dsh-token-cost-history');
+/** Optional overrides: `{ "repo": "...", "machine": "..." }`. */
+const CONFIG_FILE = join(HOME, 'dsh-token-cost', 'history.json');
+const GIT_TIMEOUT_MS = 60_000;
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** Repository path and machine id, both overridable from the config file. */
+export function historyConfig() {
+  const raw = readJson(CONFIG_FILE);
+  const repo = typeof raw?.repo === 'string' && raw.repo.trim() !== '' ? raw.repo.trim() : DEFAULT_REPO;
+  const machine = typeof raw?.machine === 'string' && raw.machine.trim() !== '' ? raw.machine.trim() : hostname();
+  return { repo, machine, configFile: CONFIG_FILE };
+}
+
+/** CNY to four decimals: enough for 0.0001 元, short enough to read. */
+function money(value) {
+  return Math.round((Number(value) || 0) * 10000) / 10000;
+}
+
+/** Token counters of one ledger bucket. */
+function counters(bucket) {
+  return {
+    input: Number(bucket?.input) || 0,
+    output: Number(bucket?.output) || 0,
+    cache: Number(bucket?.cache) || 0,
+    total: Number(bucket?.total) || 0,
+    calls: Number(bucket?.calls) || 0
+  };
+}
+
+/** One row: token counters of the token ledger plus the CNY total of the cost ledger. */
+function row(bucket, costBucket) {
+  return { ...counters(bucket), cost: money(costBucket?.total) };
+}
+
+function pad2(value) {
+  return String(Math.abs(value)).padStart(2, '0');
+}
+
+/** Local-time ISO instant at second precision, offset written out: 2026-12-04T12:34:56+08:00. */
+function isoAt(time) {
+  const date = new Date(time);
+  const offset = -date.getTimezoneOffset();
+  return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate()) +
+    'T' + pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds()) +
+    (offset < 0 ? '-' : '+') + pad2(Math.trunc(offset / 60)) + ':' + pad2(offset % 60);
+}
+
+/**
+ * Build one machine file from the Host's ledgers.
+ *
+ * `ledger.tokens` and `ledger.cost` carry the same four shapes: `days` (Map keyed
+ * `YYYY-MM-DD`), `dayHours` (Map keyed `YYYY-MM-DDTHH`), `models` (Map keyed by
+ * model id) and `all` (one bucket). Hours and models with nothing recorded are
+ * omitted; every day that has a row keeps its slot, so the file stays comparable.
+ */
+export function machineBody({ ledger, tz, machine }) {
+  const dates = [...new Set([...ledger.tokens.days.keys(), ...ledger.cost.days.keys()])].sort();
+  const days = dates.map((date) => {
+    const keys = [...ledger.tokens.dayHours.keys(), ...ledger.cost.dayHours.keys()].filter((key) => key.startsWith(date + 'T'));
+    const hours = [];
+    const seen = new Set();
+    for (const key of keys.sort()) {
+      const hour = Number(key.slice(11, 13));
+      if (seen.has(hour)) continue;
+      seen.add(hour);
+      const tokenBucket = ledger.tokens.dayHours.get(key);
+      const costBucket = ledger.cost.dayHours.get(key);
+      const names = [...new Set([...(tokenBucket?.models?.keys() ?? []), ...(costBucket?.models?.keys() ?? [])])];
+      const models = names
+        .map((model) => ({ model, ...row(tokenBucket?.models?.get(model), costBucket?.models?.get(model)) }))
+        .filter((entry) => entry.total > 0 || entry.cost > 0)
+        .sort((left, right) => right.total - left.total);
+      const entry = { hour, ...row(tokenBucket, costBucket), models };
+      if (entry.calls > 0 || entry.cost > 0) hours.push(entry);
+    }
+    return { date, ...row(ledger.tokens.days.get(date), ledger.cost.days.get(date)), hours };
+  });
+  const names = [...new Set([...ledger.tokens.models.keys(), ...ledger.cost.models.keys()])];
+  const models = names
+    .map((model) => ({ model, ...row(ledger.tokens.models.get(model), ledger.cost.models.get(model)) }))
+    .filter((entry) => entry.total > 0 || entry.cost > 0)
+    .sort((left, right) => right.total - left.total);
+  return {
+    machine,
+    tz,
+    currency: 'CNY',
+    syncedAt: isoAt(Date.now()),
+    firstDay: days.length > 0 ? days[0].date : null,
+    lastDay: days.length > 0 ? days[days.length - 1].date : null,
+    days,
+    models,
+    all: row(ledger.tokens.all, ledger.cost.all)
+  };
+}
+
+/** The part that carries data: what one machine's rows are compared and summed on. */
+export function dataOf(file) {
+  return { days: file?.days ?? [], models: file?.models ?? [], all: file?.all ?? null };
+}
+
+function addInto(bucket, source) {
+  bucket.input += Number(source?.input) || 0;
+  bucket.output += Number(source?.output) || 0;
+  bucket.cache += Number(source?.cache) || 0;
+  bucket.total += Number(source?.total) || 0;
+  bucket.calls += Number(source?.calls) || 0;
+  bucket.cost += Number(source?.cost) || 0;
+}
+
+/** Sum every machine file into the repository's single total.json body. */
+export function totalBody(files, at) {
+  const days = new Map();
+  const models = new Map();
+  const all = { input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 };
+  for (const file of files) {
+    addInto(all, file.all);
+    for (const day of file.days ?? []) {
+      let dayRow = days.get(day.date);
+      if (dayRow === void 0) {
+        dayRow = { date: day.date, input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0, hours: new Map() };
+        days.set(day.date, dayRow);
+      }
+      addInto(dayRow, day);
+      for (const hour of day.hours ?? []) {
+        let hourRow = dayRow.hours.get(hour.hour);
+        if (hourRow === void 0) {
+          hourRow = { hour: hour.hour, input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 };
+          dayRow.hours.set(hour.hour, hourRow);
+        }
+        addInto(hourRow, hour);
+      }
+    }
+    for (const entry of file.models ?? []) {
+      let modelRow = models.get(entry.model);
+      if (modelRow === void 0) {
+        modelRow = { model: entry.model, input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 };
+        models.set(entry.model, modelRow);
+      }
+      addInto(modelRow, entry);
+    }
+  }
+  const round = (bucket) => ({ ...bucket, cost: money(bucket.cost) });
+  return {
+    updatedAt: at,
+    currency: 'CNY',
+    machines: files.map((file) => file.machine).filter((name) => typeof name === 'string').sort(),
+    days: [...days.values()]
+      .sort((left, right) => (left.date < right.date ? -1 : 1))
+      .map((day) => ({
+        ...round(day),
+        hours: [...day.hours.values()].sort((left, right) => left.hour - right.hour).map(round)
+      })),
+    models: [...models.values()].sort((left, right) => right.total - left.total).map(round),
+    all: round(all)
+  };
+}
+
+function writeJson(file, value) {
+  const text = JSON.stringify(value, null, 2) + '\n';
+  const tmp = file + '.tmp';
+  try {
+    writeFileSync(tmp, text, 'utf8');
+    renameSync(tmp, file);
+  } catch {
+    writeFileSync(file, text, 'utf8');
+  }
+}
+
+/** One git command in the clone; a non-zero exit becomes an Error carrying git's own text. */
+function git(args, cwd) {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error !== null && error !== void 0) {
+        const detail = String(stderr ?? '').trim() || String(error.message ?? error);
+        reject(new Error('git ' + args.join(' ') + ' 失败：' + detail));
+        return;
+      }
+      resolve(String(stdout ?? ''));
+    });
+  });
+}
+
+/** The last recorded day: what the commit subject and the panel report quote. */
+function latestOf(body) {
+  const days = body.days ?? [];
+  return days.length > 0 ? days[days.length - 1] : { date: null, total: 0, calls: 0, cost: 0 };
+}
+
+/**
+ * Write this machine's file, rebuild total.json, then commit and push. Nothing is
+ * written before the clone is known to be clean: a dirty worktree, a diverged branch or
+ * a failed push all end as an Error whose message the panel shows verbatim.
+ */
+export async function syncHistory({ repo, machine, body, log }) {
+  if (!existsSync(repo)) throw new Error('历史仓库不存在：' + repo + '（先克隆到该路径，或改 ~/.dsh/dsh-token-cost/history.json）');
+  await git(['rev-parse', '--git-dir'], repo);
+  await git(['fetch', 'origin'], repo);
+  const dirty = (await git(['status', '--porcelain'], repo)).trim();
+  if (dirty !== '') throw new Error('仓库有未提交改动，先处理再同步：' + dirty.split('\n').slice(0, 3).join(' / '));
+  const pulled = (await git(['pull', '--ff-only'], repo)).trim();
+  if (typeof log === 'function') log(pulled);
+
+  const machinesDir = join(repo, 'machines');
+  mkdirSync(machinesDir, { recursive: true });
+  const machineFile = join(machinesDir, machine + '.json');
+  const previous = readJson(machineFile);
+  const unchanged = previous !== null && JSON.stringify(dataOf(previous)) === JSON.stringify(dataOf(body));
+  if (unchanged) body.syncedAt = typeof previous.syncedAt === 'string' ? previous.syncedAt : body.syncedAt;
+  else writeJson(machineFile, body);
+
+  const files = [];
+  for (const name of readdirSync(machinesDir).sort()) {
+    if (!name.endsWith('.json')) continue;
+    const file = readJson(join(machinesDir, name));
+    if (file === null) throw new Error('machines/' + name + ' 不是合法 JSON，先修好再同步');
+    files.push(file);
+  }
+  const total = totalBody(files, body.syncedAt);
+  const totalFile = join(repo, 'total.json');
+  if (JSON.stringify(readJson(totalFile)) !== JSON.stringify(total)) writeJson(totalFile, total);
+
+  const staged = (await git(['status', '--porcelain'], repo)).trim();
+  if (staged === '') {
+    return { changed: false, machine, repo, syncedAt: body.syncedAt, latest: latestOf(body), all: body.all };
+  }
+  const latest = latestOf(body);
+  await git(['add', '--', 'machines/' + machine + '.json', 'total.json'], repo);
+  await git(['commit', '-m', machine + ': ' + (latest.date ?? '—') + ' 同步（当天 ¥' + money(latest.cost).toFixed(4) + '，累计 ¥' + money(body.all.cost).toFixed(4) + '）'], repo);
+  await git(['push', 'origin', 'HEAD'], repo);
+  const commit = (await git(['rev-parse', '--short', 'HEAD'], repo)).trim();
+  return { changed: true, commit, machine, repo, syncedAt: body.syncedAt, latest, all: body.all };
+}
