@@ -1146,21 +1146,21 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					key: 'tokens',
 					type: 'button',
 					className: 'dtu-mode' + (scope === 'local' && mode === 'tokens' ? ' dtu-mode-on' : ''),
-					onClick: () => setMode('tokens')
+					onClick: () => { setScope('local'); setMode('tokens'); }
 				}, t('heading')),
 				h('button', {
 					key: 'cost',
 					type: 'button',
 					className: 'dtu-mode' + (scope === 'local' && mode === 'cost' ? ' dtu-mode-on' : ''),
-					onClick: () => setMode('cost')
+					onClick: () => { setScope('local'); setMode('cost'); }
 				}, t('heading.cost')),
 				h('button', {
 					key: 'repo',
 					type: 'button',
 					className: 'dtu-mode' + (scope === 'repo' ? ' dtu-mode-on' : ''),
-					title: t('repo.toggleTip'),
-					onClick: () => { if (scope === 'repo') { setScope('local'); return; } if (repo.status !== 'idle') setRepo({ status: 'idle', data: null, error: null }); setScope('repo'); }
-				}, scope === 'repo' ? t('repo.toggleOn') : t('heading.repo')),
+					title: t('repo.tip'),
+					onClick: () => { if (repo.status !== 'idle') setRepo({ status: 'idle', data: null, error: null }); setScope('repo'); }
+				}, t('heading.repo')),
 				h('button', {
 					key: 'sync',
 					type: 'button',
@@ -1197,8 +1197,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				}
 				const machines = Array.isArray(ledger.machines) ? ledger.machines : [];
 				const machineLine = machines.map((machine) => String(machine.machine ?? '') + ' ' + formatTokens(machine.total) + ' / ' + formatCny(machine.cost)).join(' · ');
-				const repoNote = t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(Array.isArray(ledger.tokens.allTimeDays) ? ledger.tokens.allTimeDays.length : 0) }) + (machineLine === '' ? '' : ' · ' + machineLine) + ' · ' + t('repo.toggleTip');
-				return renderBody(mode === 'cost' ? ledger.cost : ledger.tokens, mode, bodyTitle, bodySubtitle, [repoNote], null, modeRow);
+				const repoNote = t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(Array.isArray(ledger.tokens.allTimeDays) ? ledger.tokens.allTimeDays.length : 0) }) + (machineLine === '' ? '' : ' · ' + machineLine);
+				// 总账是外层页，token 用量 / 花费 是它下面的两个子页，样式与上面那排按钮一致。
+				const subRow = h('div', { key: 'submodes', className: 'dtu-modes', style: { marginLeft: '12px', marginBottom: '2px' } }, [
+					h('button', { key: 'sub-tokens', type: 'button', className: 'dtu-mode' + (mode === 'tokens' ? ' dtu-mode-on' : ''), onClick: () => setMode('tokens') }, t('heading')),
+					h('button', { key: 'sub-cost', type: 'button', className: 'dtu-mode' + (mode === 'cost' ? ' dtu-mode-on' : ''), onClick: () => setMode('cost') }, t('heading.cost'))
+				]);
+				return renderBody(mode === 'cost' ? ledger.cost : ledger.tokens, mode, bodyTitle, bodySubtitle, [repoNote], subRow, modeRow);
 			}
 
 			if (state.status === 'loading') {
