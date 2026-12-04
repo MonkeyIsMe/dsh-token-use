@@ -114,7 +114,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			/* ---- 图表 ---- */
 			'.dtu-svg{display:block;width:100%;height:auto}',
 			'.dtu-chart{position:relative}',
-			'.dtu-chart-fill{flex:1 1 auto;min-height:0}',
+			'.dtu-chart-fill{flex:1 1 auto;min-height:0;margin-inline:-14px}', // bar chart borrows the card's own side padding; the negative margin lives on the layer ResizeObserver measures, so px-per-unit stays uniform
 			'.dtu-chart-fill>.dtu-svg{height:100%}',
 			'.dtu-chartcol{display:flex;flex-direction:column;gap:8px;min-height:0}',
 			'.dtu-area-today>.dtu-chartcol{flex:1 1 auto}',
@@ -496,14 +496,20 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				ro.observe(el);
 				return () => ro.disconnect();
 			}, [fill]);
-			const width = CHART_WIDTH;
-			const height = fill && box !== null && box.h > 60 && box.w > 0
-				? Math.max(210, Math.round(width * box.h / box.w))
-				: 210;
-			// No y-axis tick labels are drawn, so these gutters were pure dead space.
-			// They now hold just what the outermost bar's value label needs to stay inside the plot.
-			const padLeft = 14;
-			const padRight = 8;
+			// The element is wide and short (card width by ~230px). Fitting a fixed 720-wide
+			// viewBox into it makes the browser scale by height only and leaves ~170px of
+			// unpainted space on each side, so in fill mode the viewBox widens to the measured
+			// aspect instead. px-per-unit stays 210 units to the element height, so text size
+			// and bar heights are unchanged: the bars just spread across the whole card.
+			const height = 210;
+			const width = fill && box !== null && box.w > 60 && box.h > 60
+				? Math.max(CHART_WIDTH, Math.round(height * box.w / box.h))
+				: CHART_WIDTH;
+			// No y-axis tick labels are drawn, so the plot spans the full viewBox; the two average
+			// labels keep their own inset so they never sit on the card's border.
+			const padLeft = 0;
+			const padRight = 0;
+			const labelPad = 14;
 			const padTop = 46;
 			const padBottom = 38;
 			const innerW = width - padLeft - padRight;
@@ -517,7 +523,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			}
 			const scale = peak > 0 ? peak : 1;
 			const slot = count > 0 ? innerW / count : innerW;
-			const barW = Math.min(48, slot * 0.5);
+			// Bars are 10% wider on each side than the old half-slot width.
+			const barW = Math.min(58, slot * 0.56);
 			const barX = (index) => padLeft + slot * index + (slot - barW) / 2;
 			const barH = (value) => (peak > 0 ? Math.max(0, (value / scale) * innerH) : 0);
 			// Dashed guide: the all-time daily average the caller supplies, so the bars are
@@ -589,7 +596,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				// ever reach it, so it never overlaps regardless of day totals.
 				children.push(h('text', {
 					key: 'avg-label',
-					x: padLeft,
+					x: labelPad,
 					y: 14,
 					textAnchor: 'start',
 					className: 'dtu-avg-label'
@@ -601,7 +608,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				// Right side of the same reserved top row, so the two labels never collide.
 				children.push(h('text', {
 					key: 'avg2-label',
-					x: padLeft + innerW,
+					x: width - labelPad,
 					y: 14,
 					textAnchor: 'end',
 					className: 'dtu-avg2-label'
