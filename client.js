@@ -59,9 +59,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		'@media (prefers-reduced-motion:reduce){.dtu-root{animation:none}}',
 		'.dtu-root>*{min-width:0}',
 		/* 默认（窄面板）：所有区域各占整行，顺序即阅读顺序 */
-		'.dtu-area-head,.dtu-area-stats,.dtu-area-today,.dtu-area-day,.dtu-area-model,.dtu-area-slot,.dtu-area-overview,.dtu-area-foot{grid-column:1/-1}',
-		/* 宽面板（面板自身宽度 ≥900）：今日、每日、按模型、总览、各时段五张卡各占整行（前两张卡内图在上、表在下） */
-				'@container dtu (min-width:900px){.dtu-area-head{grid-area:1/1/2/13}.dtu-area-stats{grid-area:2/1/3/13}.dtu-area-today{grid-area:3/1/4/13}.dtu-area-day{grid-area:4/1/5/13}.dtu-area-model{grid-area:5/1/6/13}.dtu-area-overview{grid-area:6/1/7/13}.dtu-area-slot{grid-area:7/1/8/13}.dtu-area-foot{grid-area:8/1/9/13}}',
+		'.dtu-area-head,.dtu-area-stats,.dtu-area-today,.dtu-area-day,.dtu-area-hourmatrix,.dtu-area-daymatrix,.dtu-area-model,.dtu-area-slot,.dtu-area-overview,.dtu-area-foot{grid-column:1/-1}',
+		/* 宽面板（面板自身宽度 ≥900）：每块各占一整行，顺序是两张图（今日半小时、近 7 天每日）在上，两张表（各时段 × 模型、每日 × 模型）在下，再按模型、总览、各时段 */
+				'@container dtu (min-width:900px){.dtu-area-head{grid-area:1/1/2/13}.dtu-area-stats{grid-area:2/1/3/13}.dtu-area-today{grid-area:3/1/4/13}.dtu-area-day{grid-area:4/1/5/13}.dtu-area-hourmatrix{grid-area:5/1/6/13}.dtu-area-daymatrix{grid-area:6/1/7/13}.dtu-area-model{grid-area:7/1/8/13}.dtu-area-overview{grid-area:8/1/9/13}.dtu-area-slot{grid-area:9/1/10/13}.dtu-area-foot{grid-area:10/1/11/13}}',
 			'.dtu-icon{display:block}',
 			/* ---- 页头：标题 + 标语 + 分段切换 + 同步按钮，一条分隔线收口 ---- */
 			'.dtu-head{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}',
@@ -98,6 +98,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-card-head{display:flex;flex-direction:column;gap:6px}',
 			'.dtu-titles{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}',
 			'.dtu-card-title{font-size:13px;line-height:20px;font-weight:600}',
+			/* 表格独占一张卡时，表格自己的 caption 就是这张卡的标题：同样式，一句话不重复 */
+			'.dtu-card-table .dtu-caption{font-size:13px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary);padding:0 0 2px}',
 			'.dtu-legend{display:flex;gap:6px 14px;flex-wrap:wrap;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;padding-top:2px;border-top:.5px solid var(--dsw-alias-border-l1);margin-top:2px}',
 			'.dtu-legend-item{display:flex;align-items:center;gap:6px;max-width:210px}',
 			'.dtu-legend-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
@@ -1529,17 +1531,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								t: t,
 								label: t('chart.hour.aria')
 							})
-					]),
-					activeHours.length === 0
-						? h('div', { key: 'empty-matrix', className: 'dtu-note' }, t('empty.hour'))
-						: h(ModelMatrix, {
-							key: 'matrix',
-							caption: t('card.hour.matrix'),
-							slots: activeHours,
-							models: hourModelColumns,
-							emptyText: t('empty.hour'),
-							t: t
-					})
+					])
 				]),
 				h('div', { key: 'day', className: 'dtu-card dtu-area-day' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
@@ -1566,7 +1558,21 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							t: t,
 							label: t('chart.day.aria')
 						}),
-					]),
+					])
+				]),
+				h('div', { key: 'hourMatrix', className: 'dtu-card dtu-card-table dtu-area-hourmatrix' }, [
+					activeHours.length === 0
+						? h('div', { key: 'empty-matrix', className: 'dtu-note' }, t('empty.hour'))
+						: h(ModelMatrix, {
+							key: 'matrix',
+							caption: t('card.hour.matrix'),
+							slots: activeHours,
+							models: hourModelColumns,
+							emptyText: t('empty.hour'),
+							t: t
+						})
+				]),
+				h('div', { key: 'dayMatrix', className: 'dtu-card dtu-card-table dtu-area-daymatrix' }, [
 					h('div', { key: 'matrixwrap', className: 'dtu-scrollx' }, [
 						dayRows.every((bucket) => bucket.calls === 0)
 							? h('div', { key: 'empty', className: 'dtu-note' }, t('empty.day'))
@@ -1581,7 +1587,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								emptyText: t('empty.day'),
 								t: t
 							})
-					]),
+					])
 				]),
 				h('div', { key: 'model', className: 'dtu-card dtu-card-center dtu-area-model' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
