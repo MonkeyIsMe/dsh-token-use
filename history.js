@@ -453,6 +453,24 @@ function latestOf(body) {
 }
 
 /**
+ * Which porcelain lines actually block a sync: anything tracked that changed, plus an
+ * untracked file sitting exactly where this sync writes. Finder's .DS_Store used to stop a
+ * whole sync; it has no business doing that.
+ */
+export function blockingChanges(statusText, machine) {
+  const writtenHere = (path) => path === 'total.json' || path === 'machines/' + machine + '.json' || path.startsWith('days/');
+  const blocked = [];
+  for (const line of statusText.split('\n')) {
+    if (line.trim() === '') continue;
+    const code = line.slice(0, 2);
+    const path = line.slice(3).split(' -> ').pop();
+    if (code !== '??') blocked.push(path);
+    else if (writtenHere(path)) blocked.push('未跟踪但会挡住写入：' + path);
+  }
+  return blocked;
+}
+
+/**
  * Write this machine's file, rebuild total.json, then commit and push. Nothing is
  * written before the clone is known to be clean: a dirty worktree, a diverged branch or
  * a failed push all end as an Error whose message the panel shows verbatim.
@@ -461,8 +479,8 @@ export async function syncHistory({ repo, machine, body, log }) {
   if (!existsSync(repo)) throw new Error('历史仓库不存在：' + repo + '（先克隆到该路径，或改 ~/.dsh/dsh-token-cost/history.json）');
   await git(['rev-parse', '--git-dir'], repo);
   await git(['fetch', 'origin'], repo);
-  const dirty = (await git(['status', '--porcelain'], repo)).trim();
-  if (dirty !== '') throw new Error('仓库有未提交改动，先处理再同步：' + dirty.split('\n').slice(0, 3).join(' / '));
+  const blocked = blockingChanges(await git(['status', '--porcelain'], repo), machine);
+  if (blocked.length > 0) throw new Error('仓库有未提交改动，先处理再同步：' + blocked.slice(0, 3).join(' / '));
   const pulled = (await git(['pull', '--ff-only'], repo)).trim();
   if (typeof log === 'function') log(pulled);
 
@@ -498,7 +516,8 @@ export async function syncHistory({ repo, machine, body, log }) {
   const totalFile = join(repo, 'total.json');
   if (!sameText(totalFile, rootText)) writeTextAtomic(totalFile, rootText);
 
-  const staged = (await git(['status', '--porcelain'], repo)).trim();
+  // Only our own paths: an unrelated untracked file must not make git commit with nothing staged.
+  const staged = (await git(['status', '--porcelain', '--', 'machines/' + machine + '.json', 'total.json', 'days/'], repo)).trim();
   if (staged === '') {
     return { changed: false, machine, repo, syncedAt: body.syncedAt, latest: latestOf(body), all: body.all };
   }

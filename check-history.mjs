@@ -79,7 +79,7 @@ addTo(ledger, today, 18, 'Alpha', { input: 100, output: 40, cache: 60, total: 20
 addTo(ledger, today, 19, 'Alpha', { input: 10, output: 5, cache: 0, total: 15, calls: 1 }, 0.3);
 addTo(ledger, today, 43, 'Beta', { input: 70, output: 7, cache: 10, total: 87, calls: 1 }, 1.1);
 ledger.sessions = 3;
-const { machineBody, totalBody, splitTotal, syncHistory, historyConfig, FORMAT, TOTAL_FORMAT } = await import('./history.js');
+const { machineBody, totalBody, splitTotal, syncHistory, blockingChanges, historyConfig, FORMAT, TOTAL_FORMAT } = await import('./history.js');
 const body = machineBody({ ledger, tz: 'Asia/Shanghai', machine: 'unit-test' });
 
 assert(body.format === FORMAT && body.machine === 'unit-test' && body.sessions === 3, 'A: header carries format/sessions');
@@ -132,11 +132,20 @@ assert(shardText.trimEnd().split('\n').length === shard.days.length + 3, 'B: 月
 assert(!rootText.includes('\n  "date"') && !shardText.includes('\n    "input"'), 'B: 派生文件不再按字段缩进展开');
 const second = await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) });
 assert(second.changed === false, 'B: an unchanged ledger produces no commit');
-writeFileSync(join(repo, 'loose.txt'), 'dirty\n');
-let dirtyRefused = false;
-try { await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) }); } catch { dirtyRefused = true; }
-rmSync(join(repo, 'loose.txt'));
-assert(dirtyRefused, 'B: a dirty worktree is refused before anything is written');
+writeFileSync(join(repo, '.DS_Store'), 'finder 生成的元数据\n');
+let junkBlocked = false;
+let junk = null;
+try { junk = await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) }); } catch { junkBlocked = true; }
+rmSync(join(repo, '.DS_Store'));
+assert(junkBlocked === false && junk !== null && junk.changed === false, 'B: Finder 留下的 .DS_Store 不再挡住同步');
+writeFileSync(join(repo, 'README.md'), '# 有人手改过\n');
+let trackedRefused = false;
+try { await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) }); } catch { trackedRefused = true; }
+git(['checkout', '--', 'README.md'], repo);
+assert(trackedRefused, 'B: 已跟踪文件被改过时照旧拒绝，不会覆盖别人的改动');
+assert(blockingChanges('?? .DS_Store', 'unit-test').length === 0, 'B: 垃圾未跟踪文件不算脏');
+assert(blockingChanges('?? days/' + month + '.json', 'unit-test').length === 1, 'B: 未跟踪文件正好压在要写的位置上时算脏');
+assert(blockingChanges(' M total.json', 'unit-test').length === 1, 'B: 已跟踪文件的改动算脏');
 const legacy = JSON.parse(JSON.stringify(body));
 delete legacy.format;
 writeFileSync(join(repo, 'machines', 'legacy.json'), JSON.stringify(legacy));

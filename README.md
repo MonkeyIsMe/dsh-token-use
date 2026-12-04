@@ -131,7 +131,7 @@ icon.svg            侧栏图标
 面板右上角有一个 **「同步到仓库」** 按钮，是唯一的同步触发方式：没有定时任务，也没有
 后台写盘——不点它，仓库不会有任何改动。它一次做完 6 步（`history.js`）：
 
-1. `git fetch` + `git status --porcelain`（工作区不干净就停下，原样报错）；
+1. `git fetch` + `git status --porcelain`，只拦**真会挡路的**：已跟踪文件被改过、或未跟踪文件正好压在它要写的位置（`total.json`、`machines/<本机>.json`、`days/`）。Finder 的 `.DS_Store` 之类不再让同步失败；
 2. `git pull --ff-only`；
 3. 写 `machines/<机器名>.json`（数据没变则保留原 `syncedAt`，不产生改动）；
 4. 从 `machines/*.json` 重算汇总：先写每月一个 `days/<YYYY-MM>.json`（一天一行），最后写根 `total.json`（目录 + 全部时间合计 + 机器索引）；
