@@ -461,8 +461,8 @@ export function apply(ctx) {
   /** All-time per-day-per-hour ledgers (key `YYYY-MM-DDTHH`) with per-model detail.
    *  Only the history sync reads them: aggregate() never carries them, so the panel
    *  payload and its rendering stay exactly as they were. */
-  const allDayHours = new Map();
-  const allDayHoursC = new Map();
+  const allDaySlots = new Map();
+  const allDaySlotsC = new Map();
   loadTables(ctx);
 
   let reading = false;
@@ -553,29 +553,31 @@ export function apply(ctx) {
     const allDayC = allDaysC.get(allDayKey) ?? emptyBucket();
     addCost(allDayC, cost, peak);
     allDaysC.set(allDayKey, allDayC);
-    // All-time per-day-per-hour ledgers: what the history sync writes (see allDayHours).
-    const dayHourKey = `${allDayKey}T${pad2(new Date(time).getHours())}`;
-    const dayHour = allDayHours.get(dayHourKey) ?? makeBucket();
-    dayHour.input += input;
-    dayHour.output += output;
-    dayHour.cache += cache;
-    dayHour.total += total;
-    dayHour.calls += 1;
-    if (peak) dayHour.peak += total; else dayHour.offPeak += total;
-    const dayHourModel = dayHour.models.get(model) ?? emptyBucket();
-    dayHourModel.input += input;
-    dayHourModel.output += output;
-    dayHourModel.cache += cache;
-    dayHourModel.total += total;
-    dayHourModel.calls += 1;
-    dayHour.models.set(model, dayHourModel);
-    allDayHours.set(dayHourKey, dayHour);
-    const dayHourC = allDayHoursC.get(dayHourKey) ?? makeBucket();
-    addCost(dayHourC, cost, peak);
-    const dayHourModelC = dayHourC.models.get(model) ?? emptyBucket();
-    addCost(dayHourModelC, cost, peak);
-    dayHourC.models.set(model, dayHourModelC);
-    allDayHoursC.set(dayHourKey, dayHourC);
+    // All-time per-day-per-half-hour ledgers: exactly what the history sync writes. This is
+    // the finest grain stored anywhere, and the panel's every table is a rollup of it.
+    const slotWhen = new Date(time);
+    const daySlotKey = `${allDayKey}T${pad2(slotWhen.getHours())}:${slotWhen.getMinutes() >= 30 ? '30' : '00'}`;
+    const daySlot = allDaySlots.get(daySlotKey) ?? makeBucket();
+    daySlot.input += input;
+    daySlot.output += output;
+    daySlot.cache += cache;
+    daySlot.total += total;
+    daySlot.calls += 1;
+    if (peak) daySlot.peak += total; else daySlot.offPeak += total;
+    const daySlotModel = daySlot.models.get(model) ?? emptyBucket();
+    daySlotModel.input += input;
+    daySlotModel.output += output;
+    daySlotModel.cache += cache;
+    daySlotModel.total += total;
+    daySlotModel.calls += 1;
+    daySlot.models.set(model, daySlotModel);
+    allDaySlots.set(daySlotKey, daySlot);
+    const daySlotC = allDaySlotsC.get(daySlotKey) ?? makeBucket();
+    addCost(daySlotC, cost, peak);
+    const daySlotModelC = daySlotC.models.get(model) ?? emptyBucket();
+    addCost(daySlotModelC, cost, peak);
+    daySlotC.models.set(model, daySlotModelC);
+    allDaySlotsC.set(daySlotKey, daySlotC);
     // All-time per-hour-of-day ledger for the by-slot overview card.
     const slotDate = new Date(time);
     const hod = allSlots[slotDate.getHours()];
@@ -930,8 +932,10 @@ export function apply(ctx) {
       machine,
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ledger: {
-        tokens: { days: allDays, dayHours: allDayHours, models: allModels, all: totalOf(allModels) },
-        cost: { days: allDaysC, dayHours: allDayHoursC, models: allModelsC, all: totalOf(allModelsC) }
+        tokens: { days: allDays, daySlots: allDaySlots, models: allModels, all: totalOf(allModels) },
+        cost: { days: allDaysC, daySlots: allDaySlotsC, models: allModelsC, all: totalOf(allModelsC) },
+        // The footer reads "自 {首日} 起 · {n} 个会话": the panel counts sessions that folded usage.
+        sessions: [...totals.values()].filter((buckets) => buckets.size > 0).length
       }
     });
   }

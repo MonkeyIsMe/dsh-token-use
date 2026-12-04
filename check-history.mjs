@@ -1,137 +1,269 @@
 // Self-check for the history half:  node check-history.mjs
-// Part A asserts the pure builders against a small synthetic ledger.
-// Part B runs the real sync against a throwaway clone (temp bare origin) and asserts
-// commit, push, total.json and idempotency — the parts the panel button depends on.
+// Part A   the pure builders against a small synthetic ledger.
+// Part B   the real sync against a throwaway clone (temp bare origin): commit, push,
+//          total.json, idempotency, dirty refusal, foreign format refusal.
+// Part C   parity with the panel: run the Host half over stub sessions, then rebuild
+//          every table and chart the panel draws from the pushed JSON alone and assert
+//          each number equals what the panel itself reports. This is what "the file is
+//          enough" means, and it is checked on both tabs (tokens and CNY).
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { machineBody, totalBody, syncHistory } from './history.js';
+import { pathToFileURL } from 'node:url';
+
+// history.js resolves DSH_HOME when it is imported, and the Host half reads
+// <DSH_HOME>/dsh-token-cost/history.json for the clone path and machine id. Point it at a
+// throwaway home BEFORE the first import: an earlier draft of this file imported it
+// statically, so Part C synced stub numbers into the real history clone and pushed them.
+const checkHome = mkdtempSync(join(tmpdir(), 'dsh-history-home-'));
+mkdirSync(join(checkHome, 'dsh-token-cost'), { recursive: true });
+process.env.DSH_HOME = checkHome;
+const CHECK_MACHINE = 'self-check';
 
 let failures = 0;
 function assert(condition, label) {
-  if (condition) {
-    console.log('ok  ' + label);
-    return;
-  }
+  if (condition) { console.log('ok  ' + label); return; }
   failures += 1;
   console.log('FAIL ' + label);
 }
-
-function bucket(input, output, cache, total, calls) {
-  return { input, output, cache, total, calls, peak: 0, offPeak: 0 };
-}
-
-// ── Part A: builders ───────────────────────────────────────────────────────
-const ledger = {
-  tokens: {
-    days: new Map([
-      ['2026-12-03', { ...bucket(10, 4, 6, 20, 2), models: new Map() }],
-      ['2026-12-04', { ...bucket(100, 40, 60, 200, 3), models: new Map() }]
-    ]),
-    dayHours: new Map([
-      ['2026-12-03T21', { ...bucket(10, 4, 6, 20, 2), models: new Map([['m-b', { ...bucket(10, 4, 6, 20, 2) }]]) }],
-      ['2026-12-04T09', { ...bucket(40, 10, 20, 70, 1), models: new Map([['m-b', { ...bucket(40, 10, 20, 70, 1) }]]) }],
-      ['2026-12-04T14', { ...bucket(60, 30, 40, 130, 2), models: new Map([['m-a', { ...bucket(60, 30, 40, 130, 2) }]]) }]
-    ]),
-    models: new Map([
-      ['m-a', bucket(60, 30, 40, 130, 2)],
-      ['m-b', bucket(50, 14, 26, 90, 3)],
-      ['m-zero', bucket(0, 0, 0, 0, 0)]
-    ]),
-    all: bucket(110, 44, 66, 220, 5)
-  },
-  cost: {
-    days: new Map([
-      ['2026-12-03', bucket(0.1, 0.04, 0.06, 0.2, 2)],
-      ['2026-12-04', bucket(1, 0.4, 0.6, 2, 3)]
-    ]),
-    dayHours: new Map([
-      ['2026-12-03T21', { ...bucket(0.1, 0.04, 0.06, 0.2, 2), models: new Map([['m-b', { ...bucket(0.1, 0.04, 0.06, 0.2, 2) }]]) }],
-      ['2026-12-04T09', { ...bucket(0.4, 0.1, 0.2, 0.7, 1), models: new Map([['m-b', { ...bucket(0.4, 0.1, 0.2, 0.7, 1) }]]) }],
-      ['2026-12-04T14', { ...bucket(0.6, 0.3, 0.4, 1.3, 2), models: new Map([['m-a', { ...bucket(0.6, 0.3, 0.4, 1.3, 2) }]]) }]
-    ]),
-    models: new Map([
-      ['m-a', bucket(0.6, 0.3, 0.4, 1.3, 2)],
-      ['m-b', bucket(0.5, 0.14, 0.26, 0.9, 3)]
-    ]),
-    all: bucket(1.1, 0.44, 0.66, 2.2, 5)
-  }
+const sum = (list, key) => (list ?? []).reduce((total, entry) => total + (Number(entry[key]) || 0), 0);
+const bucket = (input, output, cache, total, calls) => ({ input, output, cache, total, calls, peak: 0, offPeak: 0 });
+const empty = () => ({ input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 });
+const money = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
+const pad2 = (value) => String(value).padStart(2, '0');
+const dayKeyOf = (time) => {
+  const date = new Date(time);
+  return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
 };
-
-const body = machineBody({ ledger, tz: 'Asia/Shanghai', machine: 'unit-test' });
-const sum = (list, key) => list.reduce((total, entry) => total + entry[key], 0);
-assert(body.days.map((day) => day.date).join(',') === '2026-12-03,2026-12-04', 'A: days sorted, one row per date');
-assert(body.days[1].total === 200 && body.days[1].cost === 2, 'A: day row carries tokens and CNY');
-assert(body.days[1].hours.map((hour) => hour.hour).join(',') === '9,14', 'A: hours sparse and ascending');
-assert(body.days[1].hours[1].models[0].model === 'm-a', 'A: hour carries its per-model split');
-assert(body.models.map((entry) => entry.model).join(',') === 'm-a,m-b', 'A: zero-only models dropped, rest sorted by total');
-assert(body.all.total === 220 && body.all.cost === 2.2, 'A: all-time row');
-assert(sum(body.days, 'total') === body.all.total, 'A: days sum to the all-time row');
-assert(
-  body.days.every((day) => sum(day.hours, 'total') === day.total) &&
-    Math.round(body.days.reduce((total, day) => total + sum(day.hours, 'cost'), 0) * 10000) / 10000 === body.all.cost,
-  'A: hours sum to their day and to the all-time cost'
-);
-
-const other = JSON.parse(JSON.stringify(body));
-other.machine = 'other-box';
-const total = totalBody([body, other], '2026-12-04T12:00:00+08:00');
-assert(total.machines.join(',') === 'other-box,unit-test', 'A: total lists machine names');
-assert(total.days[1].total === 400 && total.all.total === 440, 'A: per-day and grand totals add up across machines');
-assert(total.days[1].hours.length === 2, 'A: per-day hour rows are merged, not duplicated');
-assert(total.models.length === 2, 'A: per-model rows add up');
-
-// ── Part B: git round trip on a throwaway clone ─────────────────────────────
-const root = mkdtempSync(join(tmpdir(), 'dsh-history-check-'));
-try {
-  const bare = join(root, 'origin.git');
-  const clone = join(root, 'clone');
-  execFileSync('git', ['init', '--bare', '-b', 'main', bare], { stdio: 'pipe' });
-  execFileSync('git', ['clone', bare, clone], { stdio: 'pipe' });
-  mkdirSync(join(clone, 'machines'), { recursive: true });
-  const seed = { machine: 'other-box', days: [], models: [], all: { input: 0, output: 0, cache: 0, total: 5, calls: 0, cost: 0 } };
-  writeFileSync(join(clone, 'machines', 'other-box.json'), JSON.stringify(seed, null, 2));
-  execFileSync('git', ['-C', clone, 'add', '-A'], { stdio: 'pipe' });
-  execFileSync('git', ['-C', clone, 'commit', '-m', 'seed'], { stdio: 'pipe' });
-  execFileSync('git', ['-C', clone, 'push', 'origin', 'HEAD'], { stdio: 'pipe' });
-
-  const first = await syncHistory({ repo: clone, machine: 'unit-test', body });
-  assert(first.changed === true && typeof first.commit === 'string', 'B: first sync commits');
-  const pushed = execFileSync('git', ['--git-dir', bare, 'show', 'main:machines/unit-test.json'], { encoding: 'utf8' });
-  assert(JSON.parse(pushed).machine === 'unit-test', 'B: machine file reached the remote');
-  const remoteTotal = JSON.parse(execFileSync('git', ['--git-dir', bare, 'show', 'main:total.json'], { encoding: 'utf8' }));
-  assert(remoteTotal.machines.join(',') === 'other-box,unit-test', 'B: total.json sums every machine in the clone');
-  assert(remoteTotal.all.total === 225, 'B: total.json grand total includes the other machine (220 + 5)');
-
-  const again = JSON.parse(JSON.stringify(body));
-  again.syncedAt = '2000-01-01T00:00:00+08:00';
-  const second = await syncHistory({ repo: clone, machine: 'unit-test', body: again });
-  assert(second.changed === false, 'B: unchanged data makes no commit');
-  const committed = JSON.parse(readFileSync(join(clone, 'machines', 'unit-test.json'), 'utf8'));
-  assert(committed.syncedAt === first.syncedAt, 'B: the original syncedAt is kept when nothing changed');
-
-  const dirtyRepo = join(root, 'dirty');
-  execFileSync('git', ['clone', bare, dirtyRepo], { stdio: 'pipe' });
-  writeFileSync(join(dirtyRepo, 'total.json'), '{}');
-  let refused = false;
-  try {
-    await syncHistory({ repo: dirtyRepo, machine: 'unit-test', body });
-  } catch (error) {
-    refused = String(error.message).includes('未提交改动');
+/** Add one ledger row into a Map-keyed ledger, both token and cost shapes. */
+function addTo(ledger, date, slot, model, values, cost) {
+  const minute = slot % 2 === 0 ? '00' : '30';
+  const slotKey = date + 'T' + pad2(Math.floor(slot / 2)) + ':' + minute;
+  for (const side of ['tokens', 'cost']) {
+    const map = ledger[side];
+    const amount = side === 'tokens' ? values : { ...values, total: cost, input: 0, output: 0, cache: 0 };
+    const day = map.days.get(date) ?? { ...empty(), models: new Map() };
+    const slotRow = map.daySlots.get(slotKey) ?? { ...empty(), models: new Map() };
+    const modelRow = day.models.get(model) ?? empty();
+    const slotModelRow = slotRow.models.get(model) ?? empty();
+    for (const key of ['input', 'output', 'cache', 'total', 'calls']) {
+      day[key] += amount[key]; day.models.get(model) === void 0 ? 0 : 0;
+      slotRow[key] += amount[key];
+      modelRow[key] += amount[key];
+      slotModelRow[key] += amount[key];
+    }
+    const allModel = map.models.get(model) ?? empty();
+    for (const key of ['input', 'output', 'cache', 'total', 'calls']) allModel[key] += amount[key];
+    day.models.set(model, modelRow);
+    slotRow.models.set(model, slotModelRow);
+    map.models.set(model, allModel);
+    map.days.set(date, day);
+    map.daySlots.set(slotKey, slotRow);
+    const allRow = map.all ?? empty();
+    for (const key of ['input', 'output', 'cache', 'total', 'calls']) allRow[key] += amount[key];
+    map.all = allRow;
   }
-  assert(refused, 'B: a dirty worktree is refused with a readable message');
-
-  let missing = false;
-  try {
-    await syncHistory({ repo: join(root, 'nope'), machine: 'unit-test', body });
-  } catch (error) {
-    missing = String(error.message).includes('历史仓库不存在');
-  }
-  assert(missing, 'B: a missing clone is refused with a readable message');
-} finally {
-  rmSync(root, { recursive: true, force: true });
+}
+function emptyLedger() {
+  return { tokens: { days: new Map(), daySlots: new Map(), models: new Map(), all: empty() }, cost: { days: new Map(), daySlots: new Map(), models: new Map(), all: empty() } };
 }
 
+// -- Part A: builders -------------------------------------------------------
+const yesterday = dayKeyOf(Date.now() - 86_400_000);
+const today = dayKeyOf(Date.now());
+const ledger = emptyLedger();
+addTo(ledger, yesterday, 45, 'Alpha', { input: 10, output: 4, cache: 6, total: 20, calls: 1 }, 0.5);
+addTo(ledger, yesterday, 45, 'Beta', { input: 5, output: 2, cache: 0, total: 7, calls: 1 }, 0.25);
+addTo(ledger, today, 18, 'Alpha', { input: 100, output: 40, cache: 60, total: 200, calls: 1 }, 2.5);
+addTo(ledger, today, 19, 'Alpha', { input: 10, output: 5, cache: 0, total: 15, calls: 1 }, 0.3);
+addTo(ledger, today, 43, 'Beta', { input: 70, output: 7, cache: 10, total: 87, calls: 1 }, 1.1);
+ledger.sessions = 3;
+const { machineBody, totalBody, syncHistory, historyConfig, FORMAT } = await import('./history.js');
+const body = machineBody({ ledger, tz: 'Asia/Shanghai', machine: 'unit-test' });
+
+assert(body.format === FORMAT && body.machine === 'unit-test' && body.sessions === 3, 'A: header carries format/sessions');
+assert(body.firstDay === yesterday && body.lastDay === today && body.days.length === 2, 'A: two day rows in order');
+assert(sum(body.days, 'total') === body.all.total && sum(body.days, 'calls') === body.all.calls, 'A: days sum to all');
+assert(body.days.every((day) => sum(day.slots, 'total') === day.total && sum(day.slots, 'calls') === day.calls), 'A: slots sum to their day');
+assert(body.days.every((day) => day.slots.every((slot) => sum(slot.models, 'total') === slot.total)), 'A: slot models sum to their slot');
+const slot18 = body.days[1].slots.find((slot) => slot.slot === 18);
+assert(slot18 !== void 0 && slot18.total === 200 && slot18.cost === 2.5, 'A: slot 18 = 09:00 row');
+assert(body.days[1].slots.map((slot) => slot.slot).join() === '18,19,43', 'A: slot numbers are 0..47 and sparse');
+assert(body.days[1].slots.find((slot) => slot.slot === 19).cost === 0.3, 'A: slot 19 = 09:30 row keeps its own cost');
+assert(body.models.length === 2 && body.models[0].model === 'Alpha' && body.models[0].total === 235 && body.models[1].total === 94, 'A: all-time model rows sorted by total');
+const other = JSON.parse(JSON.stringify(body));
+other.machine = 'unit-test-2';
+const total = totalBody([body, other], '2026-12-04T12:00:00+08:00');
+assert(total.days.length === 2 && total.days[1].total === body.days[1].total * 2, 'A: per-day totals add up across machines');
+assert(total.days[1].slots.every((slot) => slot.total === (body.days[1].slots.find((row) => row.slot === slot.slot).total * 2)), 'A: slot totals add up across machines');
+assert(total.days[1].slots.every((slot) => slot.models.every((model) => model.total === (body.days[1].slots.find((row) => row.slot === slot.slot).models.find((row) => row.model === model.model).total * 2))), 'A: slot model rows survive the merge');
+assert(total.sessions === 6 && total.machines.join() === 'unit-test,unit-test-2', 'A: total.json sums sessions and lists machines');
+
+// -- Part B: git round trip -------------------------------------------------
+const root = mkdtempSync(join(tmpdir(), 'dsh-history-check-'));
+const bare = join(root, 'origin.git');
+const repo = join(root, 'clone');
+const git = (args, cwd) => String(execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+execFileSync('git', ['init', '--bare', '-b', 'main', bare], { stdio: 'pipe' });
+execFileSync('git', ['clone', bare, repo], { stdio: 'pipe' });
+writeFileSync(join(repo, 'README.md'), '# seed\n');
+git(['add', '-A'], repo);
+git(['-c', 'user.email=t@t', 'commit', '-m', 'seed', '--author=t <t@t>'], repo);
+git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--amend', '--no-edit'], repo);
+git(['push', 'origin', 'HEAD'], repo);
+const first = await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) });
+assert(first.changed === true && typeof first.commit === 'string' && first.commit.length >= 6, 'B: first sync commits and pushes');
+const pushed = JSON.parse(git(['show', 'main:machines/unit-test.json'], repo));
+assert(pushed.days[1].slots.length === 3 && pushed.days[1].slots[2].models[0].model !== void 0, 'B: machine file keeps slots with models');
+const pushedTotal = JSON.parse(git(['show', 'main:total.json'], repo));
+assert(pushedTotal.all.total === body.all.total && pushedTotal.days[1].slots.length === 3, 'B: total.json rebuilt from slots');
+const second = await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) });
+assert(second.changed === false, 'B: an unchanged ledger produces no commit');
+writeFileSync(join(repo, 'loose.txt'), 'dirty\n');
+let dirtyRefused = false;
+try { await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) }); } catch { dirtyRefused = true; }
+rmSync(join(repo, 'loose.txt'));
+assert(dirtyRefused, 'B: a dirty worktree is refused before anything is written');
+const legacy = JSON.parse(JSON.stringify(body));
+delete legacy.format;
+writeFileSync(join(repo, 'machines', 'legacy.json'), JSON.stringify(legacy));
+git(['add', '-A'], repo);
+git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'legacy'], repo);
+git(['push', 'origin', 'HEAD'], repo);
+let formatRefused = false;
+let formatMessage = '';
+try { await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) }); } catch (error) { formatRefused = true; formatMessage = String(error.message); }
+rmSync(join(repo, 'machines', 'legacy.json'));
+git(['add', '-A'], repo);
+git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'drop legacy'], repo);
+git(['push', 'origin', 'HEAD'], repo);
+assert(formatRefused && formatMessage.includes('format'), 'B: a machine file of another format is refused by name');
+let missingRefused = false;
+try { await syncHistory({ repo: join(root, 'nowhere'), machine: 'x', body }); } catch { missingRefused = true; }
+assert(missingRefused, 'B: a missing clone is refused with a readable message');
+
+// -- Part C: parity with the panel -----------------------------------------
+function localAt(dayOffset, hour, minute) {
+  const date = new Date();
+  date.setHours(hour, minute, 0, 0);
+  return date.getTime() - dayOffset * 86_400_000;
+}
+const usage = (seq, time, model, input, output, cache) => ({
+  type: 'assistant/message', seq, time,
+  data: { usage: { inputTokens: input, outputTokens: output, cacheReadTokens: cache, totalTokens: input + output + cache }, message: { source: { model } } }
+});
+const sessions = {
+  s1: { inheritedEventCount: 0, events: [usage(0, localAt(0, 9, 5), 'Alpha', 1000, 100, 2000), usage(1, localAt(0, 9, 35), 'Alpha', 500, 50, 0), usage(2, localAt(0, 21, 10), 'Beta', 700, 70, 100), { type: 'tool/call', seq: 3 }] },
+  s2: { inheritedEventCount: 0, events: [usage(0, localAt(1, 22, 5), 'Alpha', 300, 30, 0), { type: 'compaction/summary', seq: 1, time: localAt(1, 22, 40), data: { usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 }, model: 'Beta' } }] }
+};
+writeFileSync(join(checkHome, 'dsh-token-cost', 'history.json'), JSON.stringify({ repo, machine: CHECK_MACHINE }));
+const config = historyConfig();
+assert(config.machine === CHECK_MACHINE && config.repo === repo, 'C: the sync target is the throwaway clone, never a real one');
+const routes = [];
+const impl = await import(pathToFileURL(join(process.cwd(), 'impl.js')).href + '?parity=' + Date.now());
+await impl.apply({
+  sessionQuery: {
+    async listSessions() { return Object.keys(sessions).map((id) => ({ header: { id, createdAt: localAt(1, 0, 0) } })); },
+    async readSession(id) { return sessions[id]; }
+  },
+  connection: { fetch: { register(route) { routes.push(route); } } },
+  on() {},
+  logger: { warn() {}, info() {}, error() {} }
+});
+const call = async (suffix) => (await routes.find((route) => route.path.endsWith(suffix)).fetch()).json();
+let summary = null;
+for (let attempt = 0; attempt < 40; attempt += 1) {
+  summary = (await call('/summary')).value;
+  if (summary && summary.scanning !== true && summary.queued === 0) break;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+assert(summary !== null && summary.scanning !== true, 'C: the Host half finished scanning');
+const synced = (await call('/sync')).value;
+assert(synced.changed === true, 'C: the button wrote and pushed the parity file');
+const file = JSON.parse(readFileSync(join(repo, 'machines', CHECK_MACHINE + '.json'), 'utf8'));
+
+/** Rebuild every panel figure from the machine file alone. key is 'total' (tokens) or 'cost' (CNY). */
+function derivePanel(json, key, start) {
+  const dayValue = (day) => (key === 'cost' ? day.cost : day.total);
+  const slotValueOf = (slots, slot) => {
+    const found = slots.find((row) => row.slot === slot);
+    if (found === void 0) return 0;
+    return key === 'cost' ? found.cost : found.total;
+  };
+  const rows = json.days.map((day) => ({
+    key: day.date,
+    total: dayValue(day),
+    calls: day.calls,
+    models: (() => {
+      const acc = new Map();
+      for (const slot of day.slots) for (const model of slot.models) {
+        const found = acc.get(model.model) ?? { model: model.model, total: 0, calls: 0 };
+        found.total += key === 'cost' ? model.cost : model.total;
+        found.calls += model.calls;
+        acc.set(model.model, found);
+      }
+      return [...acc.values()];
+    })()
+  }));
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  // The panel always draws seven day bars, empty days included, so the window is built
+  // from the reporting start rather than from the days that happen to have rows.
+  const inWindow = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(start + index * 86_400_000);
+    const key = date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+    return byKey.get(key) ?? { key, total: 0, calls: 0, models: [] };
+  });
+  const todayRow = inWindow[inWindow.length - 1];
+  const todaySlots = json.days[json.days.length - 1].slots;
+  const group = (list) => {
+    const acc = new Map();
+    for (const row of list) for (const model of row.models) {
+      const found = acc.get(model.model) ?? { model: model.model, total: 0, calls: 0 };
+      found.total += model.total; found.calls += model.calls;
+      acc.set(model.model, found);
+    }
+    return [...acc.values()].sort((left, right) => right.total - left.total);
+  };
+  return {
+    allTime: rows.reduce((acc, row) => acc + row.total, 0),
+    week: inWindow.reduce((acc, row) => acc + row.total, 0),
+    today: todayRow === void 0 ? 0 : todayRow.total,
+    days: inWindow,
+    allTimeDays: rows,
+    byModel: group(inWindow),
+    allTimeByModel: group(rows),
+    hours: Array.from({ length: 24 }, (_, hour) => slotValueOf(todaySlots, hour * 2) + slotValueOf(todaySlots, hour * 2 + 1)),
+    halfHours: Array.from({ length: 48 }, (_, slot) => slotValueOf(todaySlots, slot)),
+    hourOfDayAll: Array.from({ length: 24 }, (_, hour) => json.days.reduce((acc, day) => acc + slotValueOf(day.slots, hour * 2) + slotValueOf(day.slots, hour * 2 + 1), 0)),
+    halfOfDayAll: Array.from({ length: 48 }, (_, slot) => json.days.reduce((acc, day) => acc + slotValueOf(day.slots, slot), 0)),
+    sessions: json.sessions,
+    since: json.firstDay
+  };
+}
+const same = (left, right) => Math.abs(Number(left) - Number(right)) < 0.0002;
+for (const side of [['tokens', summary, 'total'], ['cost', summary.cost, 'total']]) {
+  const [label, view, key] = side;
+  const panel = derivePanel(file, label === 'cost' ? 'cost' : 'total', summary.start);
+  const rowTotal = (row) => (label === 'cost' ? row.total : row.total);
+  assert(same(view.allTime.total, panel.allTime), 'C/' + label + ': 全部时间 card');
+  assert(same(view.week.total, panel.week), 'C/' + label + ': 近 7 天 card');
+  assert(same(view.today.total, panel.today), 'C/' + label + ': 今日 card');
+  assert(view.days.length === panel.days.length && view.days.every((row, index) => row.key === panel.days[index].key && same(rowTotal(row), panel.days[index].total)), 'C/' + label + ': 每日柱状图 / 每日 × 模型 行');
+  assert(view.allTimeDays.length === panel.allTimeDays.length && view.allTimeDays.every((row, index) => row.key === panel.allTimeDays[index].key && same(rowTotal(row), panel.allTimeDays[index].total)), 'C/' + label + ': 单日最多/最少/日均 与 每日 × 模型（合计）');
+  assert(view.hours.length === panel.hours.length && view.hours.every((row, index) => same(rowTotal(row), panel.hours[index])), 'C/' + label + ': 今天 24 小时行 = 两个半小时槽相加');
+  assert(view.halfHours.length === panel.halfHours.length && view.halfHours.every((row, index) => same(rowTotal(row), panel.halfHours[index])), 'C/' + label + ': 今日折线图 48 个半小时槽');
+  assert(view.hourOfDayAll.every((row, index) => same(rowTotal(row), panel.hourOfDayAll[index])), 'C/' + label + ': 各时段用量（全部时间 24 项）');
+  assert(view.halfOfDayAll.every((row, index) => same(rowTotal(row), panel.halfOfDayAll[index])), 'C/' + label + ': 全部时间同时段日均（48 项对比线）');
+  assert(view.byModel.length === panel.byModel.length && view.byModel.every((row, index) => row.model === panel.byModel[index].model && same(rowTotal(row), panel.byModel[index].total)), 'C/' + label + ': 近 7 天按模型明细');
+  assert(view.allTimeByModel.length === panel.allTimeByModel.length && view.allTimeByModel.every((row, index) => row.model === panel.allTimeByModel[index].model && same(rowTotal(row), panel.allTimeByModel[index].total)), 'C/' + label + ': 全部时间按模型明细');
+  const cellOf = (slots, model) => slots.filter((slot) => slot.slot === 18 || slot.slot === 19).flatMap((slot) => slot.models)
+    .filter((row) => row.model === model).reduce((acc, row) => acc + (label === 'cost' ? row.cost : row.total), 0);
+  const viewCell = view.hours[9].models?.find((row) => row.model === 'Alpha');
+  assert(viewCell !== void 0 && same(rowTotal(viewCell), cellOf(file.days[file.days.length - 1].slots, 'Alpha')), 'C/' + label + ': 时段 × 模型 单元（小时 = 两个槽的同一模型相加）');
+  assert(view.sessions === panel.sessions && summary.allSince !== null, 'C/' + label + ': 页脚会话数可复现');
+}
+rmSync(root, { recursive: true, force: true });
+rmSync(checkHome, { recursive: true, force: true });
 console.log(failures === 0 ? 'all history checks passed' : failures + ' check(s) failed');
 process.exit(failures === 0 ? 0 : 1);

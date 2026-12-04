@@ -1,21 +1,24 @@
 /**
  * History half of the token panel: turn the Host's ledgers into
- * `machines/<machine>.json` plus the summed `total.json`, then commit and push the
+ * 'machines/<machine>.json' plus the summed 'total.json', then commit and push the
  * local clone. The panel's 同步 button is the only caller, so nothing here runs on a
- * timer — no background write and no scheduled push.
+ * timer - no background write and no scheduled push.
  *
  * File shapes are documented in the history repository's README.md; this module is the
- * only writer of `machines/<machine>.json` and `total.json`.
+ * only writer of 'machines/<machine>.json' and 'total.json'.
  */
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 
+/** Bumped whenever the shape below changes; a machine file of another shape is refused, not guessed at. */
+export const FORMAT = 2;
+
 const HOME = process.env.DSH_HOME !== undefined && process.env.DSH_HOME !== '' ? process.env.DSH_HOME : join(homedir(), '.dsh');
-/** The sibling clone: `<home parent>/repos/dsh-token-cost-history`. */
+/** The sibling clone: '<home parent>/repos/dsh-token-cost-history'. */
 const DEFAULT_REPO = join(dirname(HOME), 'repos', 'dsh-token-cost-history');
-/** Optional overrides: `{ "repo": "...", "machine": "..." }`. */
+/** Optional overrides: { "repo": "...", "machine": "..." }. */
 const CONFIG_FILE = join(HOME, 'dsh-token-cost', 'history.json');
 const GIT_TIMEOUT_MS = 60_000;
 
@@ -72,32 +75,41 @@ function isoAt(time) {
 /**
  * Build one machine file from the Host's ledgers.
  *
- * `ledger.tokens` and `ledger.cost` carry the same four shapes: `days` (Map keyed
- * `YYYY-MM-DD`), `dayHours` (Map keyed `YYYY-MM-DDTHH`), `models` (Map keyed by
- * model id) and `all` (one bucket). Hours and models with nothing recorded are
- * omitted; every day that has a row keeps its slot, so the file stays comparable.
+ * 'ledger.tokens' and 'ledger.cost' carry the same shapes: 'days' (Map keyed
+ * YYYY-MM-DD), 'daySlots' (Map keyed YYYY-MM-DDTHH:MM, MM is 00 or 30), 'models'
+ * (Map keyed by model id), 'all' (one bucket) and 'sessions' (how many sessions folded
+ * any usage). Empty slots and empty models are omitted.
+ *
+ * The half-hour slot is the finest grain written anywhere on purpose: every table and
+ * chart in the panel is a rollup of these rows. An hour is two slots, a day is its
+ * slots, hour-of-day and 30-min-of-day are the same slot across days, the stat cards and
+ * 近 7 天 are filtered sums of 'days', and every 模型 breakdown is the grouped 'models'
+ * arrays. Nothing is stored twice, so nothing can disagree with itself.
  */
 export function machineBody({ ledger, tz, machine }) {
   const dates = [...new Set([...ledger.tokens.days.keys(), ...ledger.cost.days.keys()])].sort();
   const days = dates.map((date) => {
-    const keys = [...ledger.tokens.dayHours.keys(), ...ledger.cost.dayHours.keys()].filter((key) => key.startsWith(date + 'T'));
-    const hours = [];
+    const prefix = date + 'T';
+    const keys = [...new Set([...ledger.tokens.daySlots.keys(), ...ledger.cost.daySlots.keys()])]
+      .filter((key) => key.startsWith(prefix))
+      .sort();
+    const slots = [];
     const seen = new Set();
-    for (const key of keys.sort()) {
-      const hour = Number(key.slice(11, 13));
-      if (seen.has(hour)) continue;
-      seen.add(hour);
-      const tokenBucket = ledger.tokens.dayHours.get(key);
-      const costBucket = ledger.cost.dayHours.get(key);
+    for (const key of keys) {
+      const slot = Number(key.slice(11, 13)) * 2 + (key.slice(14, 16) === '30' ? 1 : 0);
+      if (seen.has(slot)) continue;
+      seen.add(slot);
+      const tokenBucket = ledger.tokens.daySlots.get(key);
+      const costBucket = ledger.cost.daySlots.get(key);
       const names = [...new Set([...(tokenBucket?.models?.keys() ?? []), ...(costBucket?.models?.keys() ?? [])])];
       const models = names
         .map((model) => ({ model, ...row(tokenBucket?.models?.get(model), costBucket?.models?.get(model)) }))
         .filter((entry) => entry.total > 0 || entry.cost > 0)
         .sort((left, right) => right.total - left.total);
-      const entry = { hour, ...row(tokenBucket, costBucket), models };
-      if (entry.calls > 0 || entry.cost > 0) hours.push(entry);
+      const entry = { slot, ...row(tokenBucket, costBucket), models };
+      if (entry.calls > 0 || entry.cost > 0) slots.push(entry);
     }
-    return { date, ...row(ledger.tokens.days.get(date), ledger.cost.days.get(date)), hours };
+    return { date, ...row(ledger.tokens.days.get(date), ledger.cost.days.get(date)), slots };
   });
   const names = [...new Set([...ledger.tokens.models.keys(), ...ledger.cost.models.keys()])];
   const models = names
@@ -105,10 +117,12 @@ export function machineBody({ ledger, tz, machine }) {
     .filter((entry) => entry.total > 0 || entry.cost > 0)
     .sort((left, right) => right.total - left.total);
   return {
+    format: FORMAT,
     machine,
     tz,
     currency: 'CNY',
     syncedAt: isoAt(Date.now()),
+    sessions: Number(ledger.sessions) || 0,
     firstDay: days.length > 0 ? days[0].date : null,
     lastDay: days.length > 0 ? days[days.length - 1].date : null,
     days,
@@ -131,33 +145,49 @@ function addInto(bucket, source) {
   bucket.cost += Number(source?.cost) || 0;
 }
 
-/** Sum every machine file into the repository's single total.json body. */
+const emptyRow = () => ({ input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 });
+
+/**
+ * Sum every machine file into the repository's single total.json body. Recalculated in
+ * full on every sync (never a delta on the previous total.json), and every level keeps
+ * its model breakdown so the total file answers the same tables a machine file does.
+ */
 export function totalBody(files, at) {
   const days = new Map();
   const models = new Map();
-  const all = { input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 };
+  const all = emptyRow();
+  let sessions = 0;
   for (const file of files) {
     addInto(all, file.all);
+    sessions += Number(file.sessions) || 0;
     for (const day of file.days ?? []) {
       let dayRow = days.get(day.date);
       if (dayRow === void 0) {
-        dayRow = { date: day.date, input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0, hours: new Map() };
+        dayRow = { date: day.date, ...emptyRow(), slots: new Map() };
         days.set(day.date, dayRow);
       }
       addInto(dayRow, day);
-      for (const hour of day.hours ?? []) {
-        let hourRow = dayRow.hours.get(hour.hour);
-        if (hourRow === void 0) {
-          hourRow = { hour: hour.hour, input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 };
-          dayRow.hours.set(hour.hour, hourRow);
+      for (const slot of day.slots ?? []) {
+        let slotRow = dayRow.slots.get(slot.slot);
+        if (slotRow === void 0) {
+          slotRow = { slot: slot.slot, ...emptyRow(), models: new Map() };
+          dayRow.slots.set(slot.slot, slotRow);
         }
-        addInto(hourRow, hour);
+        addInto(slotRow, slot);
+        for (const entry of slot.models ?? []) {
+          let modelRow = slotRow.models.get(entry.model);
+          if (modelRow === void 0) {
+            modelRow = { model: entry.model, ...emptyRow() };
+            slotRow.models.set(entry.model, modelRow);
+          }
+          addInto(modelRow, entry);
+        }
       }
     }
     for (const entry of file.models ?? []) {
       let modelRow = models.get(entry.model);
       if (modelRow === void 0) {
-        modelRow = { model: entry.model, input: 0, output: 0, cache: 0, total: 0, calls: 0, cost: 0 };
+        modelRow = { model: entry.model, ...emptyRow() };
         models.set(entry.model, modelRow);
       }
       addInto(modelRow, entry);
@@ -165,14 +195,21 @@ export function totalBody(files, at) {
   }
   const round = (bucket) => ({ ...bucket, cost: money(bucket.cost) });
   return {
+    format: FORMAT,
     updatedAt: at,
     currency: 'CNY',
+    sessions,
     machines: files.map((file) => file.machine).filter((name) => typeof name === 'string').sort(),
     days: [...days.values()]
       .sort((left, right) => (left.date < right.date ? -1 : 1))
       .map((day) => ({
         ...round(day),
-        hours: [...day.hours.values()].sort((left, right) => left.hour - right.hour).map(round)
+        slots: [...day.slots.values()]
+          .sort((left, right) => left.slot - right.slot)
+          .map((slot) => ({
+            ...round(slot),
+            models: [...slot.models.values()].sort((left, right) => right.total - left.total).map(round)
+          }))
       })),
     models: [...models.values()].sort((left, right) => right.total - left.total).map(round),
     all: round(all)
@@ -237,6 +274,7 @@ export async function syncHistory({ repo, machine, body, log }) {
     if (!name.endsWith('.json')) continue;
     const file = readJson(join(machinesDir, name));
     if (file === null) throw new Error('machines/' + name + ' 不是合法 JSON，先修好再同步');
+    if (Number(file?.format) !== FORMAT) throw new Error('machines/' + name + ' 是 format ' + String(file?.format) + '，这台插件只认 format ' + FORMAT + '：把那台电脑的插件更新到最新版再同步一次');
     files.push(file);
   }
   const total = totalBody(files, body.syncedAt);
