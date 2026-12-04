@@ -155,7 +155,6 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'heading.repo': '所有机器总账',
 			'subtitle.repo': '读历史仓库里的 total.json 与 machines/*.json：只有各台电脑点过「同步到仓库」的部分才算得进来，别人今天的用量要等他那边点一次。',
 			'repo.loading': '正在读仓库…',
-			'repo.refresh': '重新读取',
 			'repo.tip': '只读仓库文件：不跑 git，也不动本机账本',
 			'repo.from': '仓库更新于 {at} · {count} 台机器 · 共 {days} 个有量的日子',
 			'repo.missing': '读不到总账：{reason}',
@@ -264,7 +263,6 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'heading.repo': 'All machines',
 			'subtitle.repo': 'Reads total.json and machines/*.json from the history repository: only what a machine has already synced counts, so another machine stays behind until someone clicks sync there.',
 			'repo.loading': 'Reading the repository...',
-			'repo.refresh': 'Reload',
 			'repo.tip': 'Reads repository files only: no git call, no change to this machine',
 			'repo.from': 'Repository updated {at} · {count} machines · {days} recorded days',
 			'repo.missing': 'No ledger available: {reason}',
@@ -1065,6 +1063,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					const value = await requestSync();
 					const latest = value !== null && typeof value === 'object' ? value.latest : null;
 					const changed = value === null || typeof value !== 'object' || value.changed !== false;
+					if (scope === 'repo') setRepo({ status: 'idle', data: null, error: null });
 					setSync({
 						status: 'done',
 						text: changed ? t('sync.done', { commit: String(value?.commit ?? ''), cost: formatCny(latest?.cost ?? 0) }) : t('sync.uptodate'),
@@ -1155,7 +1154,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					key: 'repo',
 					type: 'button',
 					className: 'dtu-mode' + (scope === 'repo' ? ' dtu-mode-on' : ''),
-					onClick: () => setScope(scope === 'repo' ? 'local' : 'repo')
+					onClick: () => { if (scope === 'repo') { setScope('local'); return; } if (repo.status !== 'idle') setRepo({ status: 'idle', data: null, error: null }); setScope('repo'); }
 				}, t('heading.repo')),
 				h('button', {
 					key: 'sync',
@@ -1169,35 +1168,32 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			]);
 
 			if (scope === 'repo') {
-				const refresh = h('button', { key: 'refresh', type: 'button', className: 'dtu-mode', style: { marginTop: '8px' }, title: t('repo.tip'), onClick: loadRepo }, t('repo.refresh'));
-				const repoHead = (subtitle) => h('header', { key: 'head', className: 'dtu-head' }, [
-					h('div', { key: 'title', className: 'dtu-title' }, t('heading.repo')),
-					h('div', { key: 'subtitle', className: 'dtu-note' }, subtitle),
+				// 顶部与本机两页逐像素一致：同样的标题、标语、按钮；仓库信息只放在页尾小字。
+				const bodyTitle = t(mode === 'cost' ? 'heading.cost' : 'heading');
+				const bodySubtitle = (zone) => t(mode === 'cost' ? 'subtitle.cost' : 'subtitle', { zone });
+				const zoneName = typeof state.data?.timeZone === 'string' && state.data.timeZone.length > 0 ? state.data.timeZone : 'local';
+				const plainHead = h('header', { key: 'head', className: 'dtu-head' }, [
+					h('div', { key: 'title', className: 'dtu-title' }, bodyTitle),
+					h('div', { key: 'subtitle', className: 'dtu-note' }, bodySubtitle(zoneName)),
 					modeRow
 				]);
 				if (repo.status === 'idle' || repo.status === 'loading') {
-					return h('section', { className: 'dtu-root' }, [repoHead(t('subtitle.repo')), h('div', { key: 'note', className: 'dtu-note' }, t('repo.loading'))]);
+					return h('section', { className: 'dtu-root' }, [plainHead, h('div', { key: 'note', className: 'dtu-note' }, t('repo.loading'))]);
 				}
 				if (repo.status === 'error') {
-					return h('section', { className: 'dtu-root' }, [repoHead(t('subtitle.repo')), h('div', { key: 'error', className: 'dtu-error' }, repo.error), refresh]);
+					return h('section', { className: 'dtu-root' }, [plainHead, h('div', { key: 'error', className: 'dtu-error' }, repo.error)]);
 				}
 				const ledger = repo.data;
 				if (ledger.available !== true) {
-					return h('section', { className: 'dtu-root' }, [repoHead(t('subtitle.repo')), h('div', { key: 'missing', className: 'dtu-note' }, t('repo.missing', { reason: String(ledger.reason ?? '') })), refresh]);
+					return h('section', { className: 'dtu-root' }, [plainHead, h('div', { key: 'missing', className: 'dtu-note' }, t('repo.missing', { reason: String(ledger.reason ?? '') }))]);
 				}
 				if (ledger.tokens === void 0 || ledger.cost === void 0) {
-					return h('section', { className: 'dtu-root' }, [repoHead(t('subtitle.repo')), h('div', { key: 'stale', className: 'dtu-note' }, t('repo.restart')), refresh]);
+					return h('section', { className: 'dtu-root' }, [plainHead, h('div', { key: 'stale', className: 'dtu-note' }, t('repo.restart'))]);
 				}
 				const machines = Array.isArray(ledger.machines) ? ledger.machines : [];
 				const machineLine = machines.map((machine) => String(machine.machine ?? '') + ' ' + formatTokens(machine.total) + ' / ' + formatCny(machine.cost)).join(' · ');
-				const note = h('div', { key: 'from', className: 'dtu-note' }, [
-					t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(Array.isArray(ledger.tokens.allTimeDays) ? ledger.tokens.allTimeDays.length : 0) }) + (machineLine === '' ? '' : ' · ' + machineLine),
-					h('br', { key: 'br' }),
-					refresh
-				]);
-				// 与 Token 用量 / 费用两页共用同一段渲染：点「费用」看的就是总账里的花费。
-				const body = mode === 'cost' ? ledger.cost : ledger.tokens;
-				return renderBody(body, mode, t(mode === 'cost' ? 'repo.heading.cost' : 'repo.heading.tokens'), () => t('subtitle.repo'), [], note, modeRow);
+				const repoNote = t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(Array.isArray(ledger.tokens.allTimeDays) ? ledger.tokens.allTimeDays.length : 0) }) + (machineLine === '' ? '' : ' · ' + machineLine);
+				return renderBody(mode === 'cost' ? ledger.cost : ledger.tokens, mode, bodyTitle, bodySubtitle, [repoNote], null, modeRow);
 			}
 
 			if (state.status === 'loading') {
