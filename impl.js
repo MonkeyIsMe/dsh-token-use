@@ -914,7 +914,7 @@ export function apply(ctx) {
       }
       totals.set(day.date, slots);
     }
-    const firstDay = typeof file.firstDay === 'string' ? file.firstDay : null;
+    const firstDay = typeof file.firstDay === 'string' ? file.firstDay : (Array.isArray(file.days) && file.days.length > 0 ? file.days[0].date : null);
     return {
       totals,
       allDays,

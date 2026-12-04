@@ -1047,6 +1047,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		function TokenUsageTab(props) {
 			const request = props.request;
 			const [mode, setMode] = React.useState('tokens');
+			// scope 只换数据源：本机账本 或 仓库总账；页面永远还是那两页（token / 费用）。
+			const [scope, setScope] = React.useState('local');
 			const fmt = mode === 'cost' ? formatCny : formatTokens;
 			const t = props.t;
 			const readLocaleRevision = props.readLocaleRevision;
@@ -1126,8 +1128,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				}
 			};
 			React.useEffect(() => {
-				if (mode === 'repo' && repo.status === 'idle') loadRepo();
-			}, [mode, repo.status]);
+				if (scope === 'repo' && repo.status === 'idle') loadRepo();
+			}, [scope, mode, repo.status]);
 
 			const syncLabel = state.data?.scanning === true
 				? t('sync.scanning')
@@ -1140,20 +1142,20 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				h('button', {
 					key: 'tokens',
 					type: 'button',
-					className: 'dtu-mode' + (mode === 'tokens' ? ' dtu-mode-on' : ''),
+					className: 'dtu-mode' + (scope === 'local' && mode === 'tokens' ? ' dtu-mode-on' : ''),
 					onClick: () => setMode('tokens')
 				}, t('heading')),
 				h('button', {
 					key: 'cost',
 					type: 'button',
-					className: 'dtu-mode' + (mode === 'cost' ? ' dtu-mode-on' : ''),
+					className: 'dtu-mode' + (scope === 'local' && mode === 'cost' ? ' dtu-mode-on' : ''),
 					onClick: () => setMode('cost')
 				}, t('heading.cost')),
 				h('button', {
 					key: 'repo',
 					type: 'button',
-					className: 'dtu-mode' + (mode === 'repo' ? ' dtu-mode-on' : ''),
-					onClick: () => setMode('repo')
+					className: 'dtu-mode' + (scope === 'repo' ? ' dtu-mode-on' : ''),
+					onClick: () => setScope(scope === 'repo' ? 'local' : 'repo')
 				}, t('heading.repo')),
 				h('button', {
 					key: 'sync',
@@ -1166,7 +1168,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				}, syncLabel)
 			]);
 
-			if (mode === 'repo') {
+			if (scope === 'repo') {
 				const refresh = h('button', { key: 'refresh', type: 'button', className: 'dtu-mode', style: { marginTop: '8px' }, title: t('repo.tip'), onClick: loadRepo }, t('repo.refresh'));
 				const repoHead = (subtitle) => h('header', { key: 'head', className: 'dtu-head' }, [
 					h('div', { key: 'title', className: 'dtu-title' }, t('heading.repo')),
@@ -1193,11 +1195,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					h('br', { key: 'br' }),
 					refresh
 				]);
-				// 格式完全照搬 token 页与费用页：同一套卡片、同一套图、同一套表，只是数据来自仓库。
-				return h('div', { key: 'repo' }, [
-					renderBody(ledger.tokens, 'tokens', t('repo.heading.tokens'), () => t('subtitle.repo'), [], note, modeRow),
-					renderBody(ledger.cost, 'cost', t('repo.heading.cost'), () => t('subtitle.repo'), [], null, null)
-				]);
+				// 与 Token 用量 / 费用两页共用同一段渲染：点「费用」看的就是总账里的花费。
+				const body = mode === 'cost' ? ledger.cost : ledger.tokens;
+				return renderBody(body, mode, t(mode === 'cost' ? 'repo.heading.cost' : 'repo.heading.tokens'), () => t('subtitle.repo'), [], note, modeRow);
 			}
 
 			if (state.status === 'loading') {
@@ -1257,7 +1257,10 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const tokenRowsOf = (key) => new Map((state.data !== null && Array.isArray(state.data[key]) ? state.data[key] : []).map((row) => [row.model, row]));
 			const weekTokenRows = tokenRowsOf('byModel');
 			const allTokenRows = tokenRowsOf('allTimeByModel');
-			const allSince = Number(data.allSince);
+			// 仓库总账的上限只到某个机器最后一次同步的那天，所以缺 allSince 时退回到第一天。
+			const allSince = Number(data.allSince) > 0
+				? Number(data.allSince)
+				: Array.isArray(data.allTimeDays) && data.allTimeDays.length > 0 ? Date.parse(String(data.allTimeDays[0].key) + 'T00:00:00') : Number.NaN;
 			const fmtDate = (time) => {
 				const date = new Date(time);
 				return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;

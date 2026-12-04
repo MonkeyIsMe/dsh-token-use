@@ -252,14 +252,16 @@ export function totalBody(files, at) {
     costOutput: money(bucket.costOutput),
     costCache: money(bucket.costCache)
   });
+  const sortedDays = [...days.values()].sort((left, right) => (left.date < right.date ? -1 : 1));
   return {
     format: FORMAT,
     updatedAt: at,
     currency: 'CNY',
     sessions,
+    firstDay: sortedDays.length > 0 ? sortedDays[0].date : null,
+    lastDay: sortedDays.length > 0 ? sortedDays[sortedDays.length - 1].date : null,
     machines: files.map((file) => file.machine).filter((name) => typeof name === 'string').sort(),
-    days: [...days.values()]
-      .sort((left, right) => (left.date < right.date ? -1 : 1))
+    days: sortedDays
       .map((day) => ({
         ...round(day),
         slots: [...day.slots.values()]
