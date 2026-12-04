@@ -180,6 +180,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'repo.heading.tokens': '所有机器总账 · Token 用量',
 			'repo.heading.cost': '所有机器总账 · 花费',
 			'repo.restart': '这个页面要重启 DSH 后才会显示总账（现在运行的 Host 还是旧版本）。',
+			'repo.toggleOn': '所有机器总账 ●',
+			'repo.toggleTip': '这是数据源开关：开着看仓库总账，再点一次回到本机数据；Token 用量 / 费用 两页照旧',
 			'stat.week': '近 7 天',
 			'stat.average': '日均（全部时间 {days} 天）',
 			'stat.maxday': '单日最多（全部时间）',
@@ -288,6 +290,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'repo.heading.tokens': 'All machines · Token usage',
 			'repo.heading.cost': 'All machines · Spending',
 			'repo.restart': 'Restart DSH to see the ledger here (the running Host is still the old version).',
+			'repo.toggleOn': 'All machines ●',
+			'repo.toggleTip': 'This is a data-source switch: on shows the repository ledger, click again for local data; the two pages stay the same',
 			'stat.week': 'Last 7 days',
 			'stat.average': 'Daily average ({days}-day span)',
 			'stat.maxday': 'Max single day (all time)',
@@ -1154,8 +1158,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					key: 'repo',
 					type: 'button',
 					className: 'dtu-mode' + (scope === 'repo' ? ' dtu-mode-on' : ''),
+					title: t('repo.toggleTip'),
 					onClick: () => { if (scope === 'repo') { setScope('local'); return; } if (repo.status !== 'idle') setRepo({ status: 'idle', data: null, error: null }); setScope('repo'); }
-				}, t('heading.repo')),
+				}, scope === 'repo' ? t('repo.toggleOn') : t('heading.repo')),
 				h('button', {
 					key: 'sync',
 					type: 'button',
@@ -1192,7 +1197,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				}
 				const machines = Array.isArray(ledger.machines) ? ledger.machines : [];
 				const machineLine = machines.map((machine) => String(machine.machine ?? '') + ' ' + formatTokens(machine.total) + ' / ' + formatCny(machine.cost)).join(' · ');
-				const repoNote = t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(Array.isArray(ledger.tokens.allTimeDays) ? ledger.tokens.allTimeDays.length : 0) }) + (machineLine === '' ? '' : ' · ' + machineLine);
+				const repoNote = t('repo.from', { at: String(ledger.updatedAt ?? ''), count: String(machines.length), days: String(Array.isArray(ledger.tokens.allTimeDays) ? ledger.tokens.allTimeDays.length : 0) }) + (machineLine === '' ? '' : ' · ' + machineLine) + ' · ' + t('repo.toggleTip');
 				return renderBody(mode === 'cost' ? ledger.cost : ledger.tokens, mode, bodyTitle, bodySubtitle, [repoNote], null, modeRow);
 			}
 
