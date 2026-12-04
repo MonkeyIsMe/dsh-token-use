@@ -163,7 +163,10 @@ icon.svg            侧栏图标
 ## 已知边界
 
 - 只统计**本机**日志；每台机器各自算各自的，跨机器的汇总靠 `dsh-token-cost-history` 里的
-  `machines/*.json` 与 `total.json`（由上面那个按钮生成）。
+  `machines/*.json` 与 `total.json`（由上面那个按钮生成；`total.json` 是把 `machines/` 全量重新相加，不是增量累加）。
+- 子会话日志开头的父会话前缀按 `inheritedEventCount` 裁掉（`seed()`），同一份用量不会被计费两次；
+  因此手工全量解日志得到的数会比面板多约 0.5% token / 1% 调用次数。
+- 面板的「48 天」是首末日跨度；仓库里的 `days` 只有有量的那几天（本机 39 行）。
 - 不做系统通知、不导出 CSV —— 面板内查看；历史数据看那个仓库的 JSON。
 - 自检：`node check-pricing.cjs`（计费核心）与 `node check-history.mjs`（格式/求和/git 流程）。
 
