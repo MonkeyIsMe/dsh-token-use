@@ -79,7 +79,7 @@ addTo(ledger, today, 18, 'Alpha', { input: 100, output: 40, cache: 60, total: 20
 addTo(ledger, today, 19, 'Alpha', { input: 10, output: 5, cache: 0, total: 15, calls: 1 }, 0.3);
 addTo(ledger, today, 43, 'Beta', { input: 70, output: 7, cache: 10, total: 87, calls: 1 }, 1.1);
 ledger.sessions = 3;
-const { machineBody, totalBody, syncHistory, historyConfig, FORMAT } = await import('./history.js');
+const { machineBody, totalBody, splitTotal, syncHistory, historyConfig, FORMAT, TOTAL_FORMAT } = await import('./history.js');
 const body = machineBody({ ledger, tz: 'Asia/Shanghai', machine: 'unit-test' });
 
 assert(body.format === FORMAT && body.machine === 'unit-test' && body.sessions === 3, 'A: header carries format/sessions');
@@ -98,7 +98,8 @@ const total = totalBody([body, other], '2026-12-04T12:00:00+08:00');
 assert(total.days.length === 2 && total.days[1].total === body.days[1].total * 2, 'A: per-day totals add up across machines');
 assert(total.days[1].slots.every((slot) => slot.total === (body.days[1].slots.find((row) => row.slot === slot.slot).total * 2)), 'A: slot totals add up across machines');
 assert(total.days[1].slots.every((slot) => slot.models.every((model) => model.total === (body.days[1].slots.find((row) => row.slot === slot.slot).models.find((row) => row.model === model.model).total * 2))), 'A: slot model rows survive the merge');
-assert(total.sessions === 6 && total.machines.join() === 'unit-test,unit-test-2', 'A: total.json sums sessions and lists machines');
+assert(total.sessions === 6 && total.machines.map((row) => row.machine).join() === 'unit-test,unit-test-2', 'A: total.json sums sessions and indexes machines');
+assert(total.machines.every((row) => ['machine', 'sessions', 'firstDay', 'lastDay', 'syncedAt', 'total', 'cost'].every((key) => key in row)), 'A: 机器索引带齐页脚要的每个字段');
 
 // -- Part B: git round trip -------------------------------------------------
 const root = mkdtempSync(join(tmpdir(), 'dsh-history-check-'));
@@ -116,8 +117,19 @@ const first = await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(J
 assert(first.changed === true && typeof first.commit === 'string' && first.commit.length >= 6, 'B: first sync commits and pushes');
 const pushed = JSON.parse(git(['show', 'main:machines/unit-test.json'], repo));
 assert(pushed.days[1].slots.length === 3 && pushed.days[1].slots[2].models[0].model !== void 0, 'B: machine file keeps slots with models');
-const pushedTotal = JSON.parse(git(['show', 'main:total.json'], repo));
-assert(pushedTotal.all.total === body.all.total && pushedTotal.days[1].slots.length === 3, 'B: total.json rebuilt from slots');
+const rootText = git(['show', 'main:total.json'], repo);
+const pushedRoot = JSON.parse(rootText);
+const month = body.lastDay.slice(0, 7);
+assert(pushedRoot.all.total === body.all.total, 'B: 根索引带着全部时间合计');
+assert(!Array.isArray(pushedRoot.all) && typeof pushedRoot.all === 'object', 'B: all 在根索引里仍是对象，没被渲染成数组');
+assert(pushedRoot.format === TOTAL_FORMAT && pushedRoot.days === void 0, 'B: 根索引只有目录，明细不塞在根里');
+assert(pushedRoot.months.length === 1 && pushedRoot.months[0].days === body.days.length, 'B: 根索引按月列出天数');
+assert(pushedRoot.machines.length === 1 && pushedRoot.machines[0].machine === 'unit-test', 'B: 根索引带机器索引行');
+const shardText = git(['show', 'main:days/' + month + '.json'], repo);
+const shard = JSON.parse(shardText);
+assert(shard.month === month && shard.days[1].slots.length === 3, 'B: 月文件保住了 slot 明细');
+assert(shardText.trimEnd().split('\n').length === shard.days.length + 3, 'B: 月文件一天一行');
+assert(!rootText.includes('\n  "date"') && !shardText.includes('\n    "input"'), 'B: 派生文件不再按字段缩进展开');
 const second = await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) });
 assert(second.changed === false, 'B: an unchanged ledger produces no commit');
 writeFileSync(join(repo, 'loose.txt'), 'dirty\n');
@@ -288,6 +300,39 @@ assert(close(spend.allTime.input + spend.allTime.cache + spend.allTime.output, s
 assert(close(spend.allTimeByModel.reduce((acc, row) => acc + row.total, 0), spend.allTime.total), 'D/cost: 按模型花费加得出合计');
 assert(close(spend.hours.reduce((acc, row) => acc + row.total, 0), spend.today.total), 'D/cost: 今日 24 小时加得出今日卡');
 assert(spend.hours.length === 24 && spend.halfHours.length === 48, 'D/cost: 费用页的图也有 24/48 段');
+// -- Part D2: format 3（根索引 + 每月一个文件）必须答出一模一样的数 ---------
+// 两种布局必须同源：先从同一组机器文件各写一份，再逐字段比
+const machineFiles = readdirSync(join(repo, 'machines')).filter((name) => name.endsWith('.json')).sort().map((name) => JSON.parse(readFileSync(join(repo, 'machines', name), 'utf8')));
+writeFileSync(totalFile, JSON.stringify(totalBody(machineFiles, '2026-12-04T20:00:00+08:00'), null, 2));
+const base = (await call('/repo')).value;
+assert(base.available === true && base.tokens !== void 0, 'D2: format 2 基线自洽（根与脚注同源）');
+const rebuilt = totalBody(machineFiles, '2026-12-04T21:00:00+08:00');
+const split = splitTotal(rebuilt);
+rmSync(join(repo, 'days'), { recursive: true, force: true });
+mkdirSync(join(repo, 'days'), { recursive: true });
+for (const shard of split.months) writeFileSync(join(repo, 'days', shard.file), shard.text, 'utf8');
+writeFileSync(totalFile, split.rootText);
+const v3 = (await call('/repo')).value;
+// updatedAt 是请求那一刻的时钟，不参与比对
+const clockOut = (payload) => JSON.stringify(payload, (key, value) => (key === 'updatedAt' ? void 0 : value));
+assert(v3.available === true, 'D2: format 3 的仓库读得出来');
+assert(clockOut(v3.tokens) === clockOut(base.tokens), 'D2: format 3 与 format 2 的 tokens 逐字段相同');
+assert(clockOut(v3.cost) === clockOut(base.cost), 'D2: format 3 与 format 2 的 cost 逐字段相同');
+assert(JSON.stringify(v3.machines) === JSON.stringify(base.machines), 'D2: 脚注机器行两种布局一致');
+rmSync(join(repo, 'machines'), { recursive: true, force: true });
+const noDir = (await call('/repo')).value;
+assert(noDir.available === true && noDir.machines.length === base.machines.length, 'D2: 脚注取自根索引，machines/ 不解析也在');
+mkdirSync(join(repo, 'machines'), { recursive: true });
+writeFileSync(join(repo, 'machines', 'unit-test.json'), JSON.stringify(file));
+rmSync(join(repo, 'days', split.months[0].file));
+const broken = (await call('/repo')).value;
+assert(broken.available === false && String(broken.reason).includes('仓库不完整'), 'D2: 月文件缺失时 总账 指名缺哪个文件');
+writeFileSync(totalFile, split.rootText.replace('"format":' + TOTAL_FORMAT, '"format":9'));
+const future = (await call('/repo')).value;
+assert(future.available === false && String(future.reason).includes('format 9'), 'D2: 认不出的 format 照旧拒绝，不猜');
+writeFileSync(totalFile, JSON.stringify(totalBody([file], '2026-12-04T20:00:00+08:00'), null, 2));
+const legacyBack = (await call('/repo')).value;
+assert(legacyBack.available === true && legacyBack.tokens.allTime.total === tokens.allTime.total, 'D2: 退回 format 2 单文件照样能读');
 writeFileSync(join(checkHome, 'dsh-token-cost', 'history.json'), JSON.stringify({ repo: join(root, 'gone'), machine: CHECK_MACHINE }));
 const missing = (await call('/repo')).value;
 assert(missing.available === false && String(missing.reason).includes('仓库还没克隆'), 'D: 没有克隆时 总账 直接说清原因');

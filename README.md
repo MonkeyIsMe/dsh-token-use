@@ -134,7 +134,7 @@ icon.svg            侧栏图标
 1. `git fetch` + `git status --porcelain`（工作区不干净就停下，原样报错）；
 2. `git pull --ff-only`；
 3. 写 `machines/<机器名>.json`（数据没变则保留原 `syncedAt`，不产生改动）；
-4. 从 `machines/*.json` 重算 `total.json`；
+4. 从 `machines/*.json` 重算汇总：先写每月一个 `days/<YYYY-MM>.json`（一天一行），最后写根 `total.json`（目录 + 全部时间合计 + 机器索引）；
 5. `git add` + `git commit`；
 6. `git push origin HEAD`。
 
@@ -151,6 +151,9 @@ icon.svg            侧栏图标
 - 改 `impl.js` 只需重装/重载插件（`host.js` 的 `?v=` 会重新读它）；`history.js` 是普通静态
   导入、不带查询戳，改它要**重启一次 DSH** 才生效。
 - 文件格式与「怎么加一台新电脑」写在那个仓库的 README 里。
+- 汇总布局的格式版本是 `TOTAL_FORMAT = 3`（机器文件仍是 `FORMAT = 2`，没动）。读取端接受 format 2 与 3：
+  别的机器还没更新插件时，它读不懂 format 3，会提示「把插件更新到最新版」——所以**先把每台电脑的插件更新完，再让任一台点一次同步**，
+  仓库会自动转换；`machines/*.json` 是全量真相，转换期间不会丢数据。
 
 **账本新增了两层**：`allDayHours` / `allDayHoursC`（全时段按「某天某小时」+ 模型，`fold()` 里
 与 `allDays` 同处累加）。它们**不进 `aggregate()`**，所以面板每 10 秒轮询的 payload 大小与
@@ -163,13 +166,15 @@ icon.svg            侧栏图标
 ## 已知边界
 
 - 只统计**本机**日志；每台机器各自算各自的，跨机器的汇总靠 `dsh-token-cost-history` 里的
-  `machines/*.json` 与 `total.json`（由上面那个按钮生成；`total.json` 是把 `machines/` 全量重新相加，不是增量累加）。
+  `machines/*.json` 与 `total.json` + `days/<月份>.json`（由上面那个按钮生成；汇总是把 `machines/` 全量重新相加，不是增量累加）。
+- 汇总拆成「根索引 + 每月一个明细文件」是为了让 GitLab 网页能看：根 3.7KB / 29 行，最大月文件约 290KB / 34 行（旧的单文件是 1.1MB / 4.4 万行，diff 一次动 4 万行）。`days/` 明细按月份增长，单文件体积不会跟着年份无限涨。
 - 子会话日志开头的父会话前缀按 `inheritedEventCount` 裁掉（`seed()`），同一份用量不会被计费两次；
   因此手工全量解日志得到的数会比面板多约 0.5% token / 1% 调用次数。
 - 面板的「48 天」是首末日跨度；仓库里的 `days` 只有有量的那几天（本机 39 行）。
 - 面板第三个按钮 **「所有机器总账」** 是数据源开关（不是又一个页面）：打开后「Token 用量」和「费用」两页
-  照旧，只是数字来自仓库。Host 侧 `readRepoFile()` 只读 `total.json` 与 `machines/*.json`（不跑 git、
-  不动本机账本），`repoState()` 把它还原成账本形状交给同一个 `aggregate()`，所以卡片、今日半小时折线、
+  照旧，只是数字来自仓库。Host 侧 `readRepoFile()` 读根 `total.json` 并按 `months` 读 `days/`（不跑 git、
+  不动本机账本；format 3 的机器页脚直接取根里的机器索引，不再解析 `machines/*.json`）。解析结果按
+  `(mtime, ctime, size)` 缓存，文件没变重复打开不再读盘，`repoState()` 把它还原成账本形状交给同一个 `aggregate()`，所以卡片、今日半小时折线、
   每日柱状图、时段 × 模型、按模型明细与本机两页逐项一致（`check-history.mjs` Part D 对账）。
   数字只含各台电脑已经推上来的部分；路由 `POST /api/dsh-token-usage/repo`，打开开关时才读一次。
 - 机器文件是 format 2：天 → slots（半小时，0..47）→ models，外加 format 与 sessions。半小时是面板

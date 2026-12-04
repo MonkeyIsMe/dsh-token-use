@@ -891,8 +891,6 @@ export function apply(ctx) {
     for (let slot = 0; slot < 48; slot += 1) allHalfSlots.push(emptyBucket());
     for (const day of Array.isArray(file.days) ? file.days : []) {
       const slots = new Map();
-      const dayBucket = { ...emptyBucket(), models: new Map() };
-      sum(dayBucket, day);
       const rolled = allDays.get(day.date) ?? { ...emptyBucket(), models: new Map() };
       sum(rolled, day);
       allDays.set(day.date, rolled);
@@ -901,7 +899,6 @@ export function apply(ctx) {
         sum(bucket, slot);
         for (const model of Array.isArray(slot.models) ? slot.models : []) {
           sumModel(bucket.models, model);
-          sumModel(dayBucket.models, model);
           const allModel = allModels.get(model.model) ?? emptyBucket();
           sum(allModel, model);
           allModels.set(model.model, allModel);

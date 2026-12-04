@@ -8,12 +8,16 @@
  * only writer of 'machines/<machine>.json' and 'total.json'.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 
-/** Bumped whenever the shape below changes; a machine file of another shape is refused, not guessed at. */
+/** Machine files: bumped only when a machine file's own shape changes. Unchanged by the layout split. */
 export const FORMAT = 2;
+/** total.json layout: index at the root, one detail file per month, one day per line. */
+export const TOTAL_FORMAT = 3;
+/** format 2 was one self-contained total.json; still readable, so old clones keep working. */
+export const TOTAL_FORMATS = [2, 3];
 
 const HOME = process.env.DSH_HOME !== undefined && process.env.DSH_HOME !== '' ? process.env.DSH_HOME : join(homedir(), '.dsh');
 /** The sibling clone: '<home parent>/repos/dsh-token-cost-history'. */
@@ -93,45 +97,100 @@ function isoAt(time) {
  * arrays. Nothing is stored twice, so nothing can disagree with itself.
  */
 
+const jsonCache = new Map();
+
+/** Parse once per (mtime, size): opening the 总账 view again costs nothing when nothing moved. */
+function readCachedJson(file) {
+  let stat = null;
+  try {
+    stat = statSync(file);
+  } catch {
+    return null;
+  }
+  const hit = jsonCache.get(file);
+  // ctime joins mtime so a same-size rewrite in the same millisecond cannot serve a stale parse.
+  if (hit !== void 0 && hit.mtimeMs === stat.mtimeMs && hit.ctimeMs === stat.ctimeMs && hit.size === stat.size) return hit.value;
+  const value = readJson(file);
+  if (value === null) return null;
+  jsonCache.set(file, { mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, size: stat.size, value });
+  return value;
+}
+
+const byTotalDesc = (left, right) => right.total - left.total;
+
+/** Footnote rows straight out of the root index, so machines/*.json never gets parsed. */
+function machinesFromIndex(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((row) => row !== null && typeof row === 'object')
+    .map((row) => ({
+      machine: typeof row.machine === 'string' ? row.machine : '',
+      sessions: Number(row.sessions) || 0,
+      firstDay: row.firstDay ?? null,
+      lastDay: row.lastDay ?? null,
+      syncedAt: typeof row.syncedAt === 'string' ? row.syncedAt.slice(0, 16).replace('T', ' ') : null,
+      total: Number(row.total) || 0,
+      cost: money(row.cost)
+    }))
+    .sort(byTotalDesc);
+}
+
 /**
- * Read the repository back for the panel's 总账 view: the raw total.json plus one line per
- * machine for the footnote. Read-only, no git call, no write; shape checks only.
+ * Read the repository back for the panel's 总账 view. format 3 is an index root plus one
+ * detail file per month; format 2 was one self-contained file and still reads. Read-only,
+ * no git call, no write; shape checks only.
  */
 export function readRepoFile({ repo }) {
   const unavailable = (reason) => ({ available: false, reason, repo });
   if (!existsSync(repo)) return unavailable('仓库还没克隆到这台电脑：' + repo);
   const totalFile = join(repo, 'total.json');
   if (!existsSync(totalFile)) return unavailable('还没有 total.json：先在任意一台电脑上点一次「同步到仓库」');
-  const total = readJson(totalFile);
-  if (total === null) return unavailable('total.json 不是合法 JSON');
-  if (Number(total?.format) !== FORMAT) {
-    return unavailable('total.json 是 format ' + String(total?.format) + '，插件只认 format ' + FORMAT + '：把插件更新到最新版');
+  const root = readCachedJson(totalFile);
+  if (root === null) return unavailable('total.json 不是合法 JSON');
+  const layout = Number(root?.format);
+  if (!TOTAL_FORMATS.includes(layout)) {
+    return unavailable('total.json 是 format ' + String(root?.format) + '，插件只认 format ' + TOTAL_FORMATS.join(' 或 ') + '：把插件更新到最新版');
   }
-  const machinesDir = join(repo, 'machines');
-  const machines = [];
-  if (existsSync(machinesDir)) {
-    for (const name of readdirSync(machinesDir).sort()) {
-      if (!name.endsWith('.json')) continue;
-      const file = readJson(join(machinesDir, name));
-      if (file === null) continue;
-      machines.push({
-        machine: typeof file.machine === 'string' ? file.machine : name.replace(/\.json$/, ''),
-        sessions: Number(file.sessions) || 0,
-        firstDay: file.firstDay ?? null,
-        lastDay: file.lastDay ?? null,
-        syncedAt: typeof file.syncedAt === 'string' ? file.syncedAt.slice(0, 16).replace('T', ' ') : null,
-        total: Number(file.all?.total) || 0,
-        cost: money(file.all?.cost)
-      });
+  let file = root;
+  let machines = null;
+  if (layout === TOTAL_FORMAT) {
+    const days = [];
+    for (const entry of Array.isArray(root.months) ? root.months : []) {
+      const shard = readCachedJson(join(repo, 'days', String(entry.file)));
+      if (shard === null || shard.month !== entry.month || !Array.isArray(shard.days)) {
+        return unavailable('仓库不完整：days/' + String(entry.file) + ' 缺失或不是 ' + String(entry.month) + ' 的数据，先在那个仓库 git pull 或重新同步一次');
+      }
+      days.push(...shard.days);
     }
+    file = { ...root, days: days.sort((left, right) => (left.date < right.date ? -1 : 1)) };
+    machines = machinesFromIndex(root.machines);
+  } else {
+    // format 2: the days were inside total.json, so the footnote still comes from machines/.
+    const machinesDir = join(repo, 'machines');
+    machines = [];
+    if (existsSync(machinesDir)) {
+      for (const name of readdirSync(machinesDir).sort()) {
+        if (!name.endsWith('.json')) continue;
+        const machine = readCachedJson(join(machinesDir, name));
+        if (machine === null) continue;
+        machines.push({
+          machine: typeof machine.machine === 'string' ? machine.machine : name.replace(/\.json$/, ''),
+          sessions: Number(machine.sessions) || 0,
+          firstDay: machine.firstDay ?? null,
+          lastDay: machine.lastDay ?? null,
+          syncedAt: typeof machine.syncedAt === 'string' ? machine.syncedAt.slice(0, 16).replace('T', ' ') : null,
+          total: Number(machine.all?.total) || 0,
+          cost: money(machine.all?.cost)
+        });
+      }
+    }
+    machines.sort(byTotalDesc);
   }
-  machines.sort((left, right) => right.total - left.total);
   return {
     available: true,
     repo,
-    updatedAt: typeof total.updatedAt === 'string' ? total.updatedAt.slice(0, 16).replace('T', ' ') : null,
+    updatedAt: typeof root.updatedAt === 'string' ? root.updatedAt.slice(0, 16).replace('T', ' ') : null,
     machines,
-    file: total
+    file
   };
 }
 
@@ -260,7 +319,18 @@ export function totalBody(files, at) {
     sessions,
     firstDay: sortedDays.length > 0 ? sortedDays[0].date : null,
     lastDay: sortedDays.length > 0 ? sortedDays[sortedDays.length - 1].date : null,
-    machines: files.map((file) => file.machine).filter((name) => typeof name === 'string').sort(),
+    machines: files
+      .filter((file) => typeof file.machine === 'string' && file.machine !== '')
+      .map((file) => ({
+        machine: file.machine,
+        sessions: Number(file.sessions) || 0,
+        firstDay: file.firstDay ?? null,
+        lastDay: file.lastDay ?? null,
+        syncedAt: typeof file.syncedAt === 'string' ? file.syncedAt : null,
+        total: Number(file.all?.total) || 0,
+        cost: money(file.all?.cost)
+      }))
+      .sort((left, right) => (left.machine < right.machine ? -1 : 1)),
     days: sortedDays
       .map((day) => ({
         ...round(day),
@@ -276,8 +346,60 @@ export function totalBody(files, at) {
   };
 }
 
-function writeJson(file, value) {
-  const text = JSON.stringify(value, null, 2) + '\n';
+/** Derived files are machine-read and human-browsed on the web: no indentation, one record per line. */
+/**
+ * Split the summed body into the small readable root and one detail file per month.
+ * A month is ~30 lines and a few hundred KB at most, so it stays bounded as years pile up.
+ */
+export function splitTotal(total) {
+  const byMonth = new Map();
+  for (const day of total.days ?? []) {
+    const month = String(day.date).slice(0, 7);
+    const list = byMonth.get(month) ?? [];
+    list.push(day);
+    byMonth.set(month, list);
+  }
+  const months = [...byMonth.entries()]
+    .sort((left, right) => (left[0] < right[0] ? -1 : 1))
+    .map(([month, days]) => ({
+      month,
+      file: month + '.json',
+      first: days[0].date,
+      last: days[days.length - 1].date,
+      count: days.length,
+      text: renderRows({ format: TOTAL_FORMAT, month }, 'days', days)
+    }));
+  const root = {
+    format: TOTAL_FORMAT,
+    updatedAt: total.updatedAt,
+    currency: total.currency,
+    sessions: total.sessions,
+    firstDay: total.firstDay,
+    lastDay: total.lastDay,
+    machines: total.machines,
+    months: months.map(({ month, file, first, last, count }) => ({ month, file, first, last, days: count })),
+    models: total.models,
+    all: total.all
+  };
+  // The root is the file people actually open in the web UI: a header line plus one
+  // record per line, so it stays readable and a change touches exactly one line.
+  const rootText = renderSections(
+    { format: root.format, updatedAt: root.updatedAt, currency: root.currency, sessions: root.sessions, firstDay: root.firstDay, lastDay: root.lastDay },
+    [['machines', root.machines], ['months', root.months], ['models', root.models]],
+    [['all', root.all]]
+  );
+  return { root, rootText, months };
+}
+
+/** Like renderRows but with several one-record-per-line arrays, for the index file. */
+function renderSections(header, arrays, singles) {
+  const head = Object.entries(header).map(([key, value]) => JSON.stringify(key) + ':' + JSON.stringify(value)).join(',');
+  const parts = arrays.map(([name, rows]) =>
+    JSON.stringify(name) + ':[' + rows.map((row) => '\n  ' + JSON.stringify(row)).join(',') + '\n]');
+  return '{' + head + ',' + (singles === void 0 ? parts : parts.concat(singles.map(([name, value]) => JSON.stringify(name) + ':' + JSON.stringify(value)))).join(',') + '\n}\n';
+}
+
+function writeTextAtomic(file, text) {
   const tmp = file + '.tmp';
   try {
     writeFileSync(tmp, text, 'utf8');
@@ -285,6 +407,29 @@ function writeJson(file, value) {
   } catch {
     writeFileSync(file, text, 'utf8');
   }
+}
+
+function writeJson(file, value) {
+  writeTextAtomic(file, JSON.stringify(value) + '\n');
+}
+
+/** True when the file already holds exactly this text, so a repeat sync writes nothing. */
+function sameText(file, text) {
+  try {
+    return readFileSync(file, 'utf8') === text;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Render { ...header, [arrayName]: [...] } with one array element per line: a whole month
+ * is ~30 lines, so a day that changed shows up as one changed line in the web diff.
+ */
+function renderRows(header, arrayName, rows) {
+  const head = Object.entries(header).map(([key, value]) => JSON.stringify(key) + ':' + JSON.stringify(value));
+  const body = rows.map((row) => '  ' + JSON.stringify(row)).join(',\n');
+  return '{' + head.join(',') + ',' + JSON.stringify(arrayName) + ':[\n' + (body === '' ? '' : body + '\n') + ']\n}\n';
 }
 
 /** One git command in the clone; a non-zero exit becomes an Error carrying git's own text. */
@@ -338,15 +483,27 @@ export async function syncHistory({ repo, machine, body, log }) {
     files.push(file);
   }
   const total = totalBody(files, body.syncedAt);
+  const { rootText, months } = splitTotal(total);
+  const daysDir = join(repo, 'days');
+  mkdirSync(daysDir, { recursive: true });
+  const keep = new Set(months.map((month) => month.file));
+  for (const name of readdirSync(daysDir)) {
+    if (name.endsWith('.json') && !keep.has(name)) rmSync(join(daysDir, name));
+  }
+  // Detail files first: the root index is only true once the months it lists are on disk.
+  for (const month of months) {
+    const shard = join(daysDir, month.file);
+    if (!sameText(shard, month.text)) writeTextAtomic(shard, month.text);
+  }
   const totalFile = join(repo, 'total.json');
-  if (JSON.stringify(readJson(totalFile)) !== JSON.stringify(total)) writeJson(totalFile, total);
+  if (!sameText(totalFile, rootText)) writeTextAtomic(totalFile, rootText);
 
   const staged = (await git(['status', '--porcelain'], repo)).trim();
   if (staged === '') {
     return { changed: false, machine, repo, syncedAt: body.syncedAt, latest: latestOf(body), all: body.all };
   }
   const latest = latestOf(body);
-  await git(['add', '--', 'machines/' + machine + '.json', 'total.json'], repo);
+  await git(['add', '--', 'machines/' + machine + '.json', 'total.json', 'days/'], repo);
   await git(['commit', '-m', machine + ': ' + (latest.date ?? '—') + ' 同步（当天 ¥' + money(latest.cost).toFixed(4) + '，累计 ¥' + money(body.all.cost).toFixed(4) + '）'], repo);
   await git(['push', 'origin', 'HEAD'], repo);
   const commit = (await git(['rev-parse', '--short', 'HEAD'], repo)).trim();
