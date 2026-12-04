@@ -148,6 +148,8 @@ icon.svg            侧栏图标
 ```
 
 - `repo` 缺省是 `$DSH_HOME` 旁边的 `repos/dsh-token-cost-history`；`machine` 缺省是主机名。
+- 改 `impl.js` 只需重装/重载插件（`host.js` 的 `?v=` 会重新读它）；`history.js` 是普通静态
+  导入、不带查询戳，改它要**重启一次 DSH** 才生效。
 - 文件格式与「怎么加一台新电脑」写在那个仓库的 README 里。
 
 **账本新增了两层**：`allDayHours` / `allDayHoursC`（全时段按「某天某小时」+ 模型，`fold()` 里

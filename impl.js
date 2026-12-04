@@ -972,7 +972,8 @@ export function apply(ctx) {
     if (warming) return;
     warming = true;
     try {
-      if ((queue.length === 0 && !reading && read.size > 0) || Date.now() - warmStartedAt > WARM_TIMEOUT_MS) {
+      const settled = queue.length === 0 && !reading && (read.size > 0 || Date.now() - warmStartedAt > 30_000);
+      if (settled || Date.now() - warmStartedAt > WARM_TIMEOUT_MS) {
         clearInterval(warmTimer);
         return;
       }
