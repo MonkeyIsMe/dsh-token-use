@@ -40,78 +40,89 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 
 		const CSS_ID = '@local/dsh-token-stats/tab.css';
 		const CSS = [
-			'.dtu-root{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:94%;margin:0 auto;max-height:100%;overflow:auto;padding:16px;box-sizing:border-box;color:var(--dsw-alias-label-primary)}',
-		/* 大屏仪表盘网格(>=1280px)：今日卡与总览区各自占整行；每日用量在左占两行，按模型 + 总览在右上下堆叠；各时段用量单独一行垫底；窄屏自动退回单列 */
-		'@media (min-width:1280px){.dtu-root{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dtu-head,.dtu-stats,.dtu-foot,.dtu-root>.dtu-card:nth-child(3){grid-column:1/-1}.dtu-root>.dtu-card:nth-child(4){grid-column:1;grid-row:4/span 2}.dtu-root>.dtu-card:nth-child(5){grid-column:2;grid-row:4}.dtu-root>.dtu-card:nth-child(7){grid-column:2;grid-row:5}.dtu-root>.dtu-card:nth-child(6){grid-column:1/-1;grid-row:6}}',
-		'@media (min-width:1800px){.dtu-stat-value{font-size:22px;line-height:30px}}',
-		'.dtu-icon{display:block}',
-			'.dtu-head{display:flex;flex-direction:column;gap:4px}',
-		'.dtu-modes{display:flex;gap:6px;margin-top:6px}',
-		'.dtu-mode{border:.5px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-tertiary);border-radius:8px;padding:3px 12px;font-size:12px;cursor:pointer;font-family:inherit}',
-		'.dtu-mode-on{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff;font-weight:600}',
-		/* 总账 视图自己排版：宽屏下别让主视图那套 nth-child 网格规则挪走它的卡片 */
-		'.dtu-root.dtu-repo>.dtu-card:nth-child(n){grid-column:1/-1;grid-row:auto}',
-		'.dtu-sync{border:.5px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:8px;padding:3px 12px;font-size:12px;cursor:pointer;font-family:inherit;white-space:nowrap}',
-		'.dtu-sync:disabled{cursor:default;opacity:.6}',
-		'.dtu-sync-done{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}',
-		'.dtu-sync-error{color:#e5484d;border-color:#e5484d}',
-			'.dtu-title{font-size:14px;line-height:20px;font-weight:600}',
+			/* ============================================================
+			   Token 用量面板 · 布局系统
+			   骨架：12 栏网格，每张卡用自己的 dtu-area-* 认领一格（grid-area 行/列线），
+			   断点量的是面板自身的
+			   宽度（@container），不是窗口宽度——设置页左边有侧栏，窗口 1440
+			   时面板只有 ~1136，旧版用 @media 量窗口会把两栏塞进放不下表格的
+			   宽度里。卡片靠 grid-column/grid-row 跨度落位（不是 nth-child），所以往 section
+			   里加/减子元素不会再让卡片跑位（旧版靠 nth-child 时踩过）。
+			   注意：.dtu-root 自己就是容器，@container 只匹配它的后代，所以落位规则一律
+			   写在子元素的跨度上；在 @container 里给 .dtu-root 设 grid-template-areas
+			   永远不会命中容器本身（试过的结果是全部卡片叠成一行）。
+			   原则：图占高度、表占明细、一屏看完；表格不滚动，靠字号与列宽
+			   档位保证任何宽度下都不裁列。
+			   ============================================================ */
+			'.dtu-root{container:dtu / inline-size;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:min-content;align-content:start;gap:12px;width:94%;margin:0 auto;max-height:100%;overflow:auto;padding:18px 0 22px;box-sizing:border-box;color:var(--dsw-alias-label-primary);animation:dtu-in .26s ease-out both}',
+		'@keyframes dtu-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}',
+		'@media (prefers-reduced-motion:reduce){.dtu-root{animation:none}}',
+		'.dtu-root>*{min-width:0}',
+		/* 默认（窄面板）：所有区域各占整行，顺序即阅读顺序 */
+		'.dtu-area-head,.dtu-area-stats,.dtu-area-today,.dtu-area-day,.dtu-area-model,.dtu-area-slot,.dtu-area-overview,.dtu-area-foot{grid-column:1/-1}',
+		/* 宽面板（面板自身宽度 ≥900）：今日、每日、按模型、总览、各时段五张卡各占整行（前两张卡内图在上、表在下） */
+				'@container dtu (min-width:900px){.dtu-area-head{grid-area:1/1/2/13}.dtu-area-stats{grid-area:2/1/3/13}.dtu-area-today{grid-area:3/1/4/13}.dtu-area-day{grid-area:4/1/5/13}.dtu-area-model{grid-area:5/1/6/13}.dtu-area-overview{grid-area:6/1/7/13}.dtu-area-slot{grid-area:7/1/8/13}.dtu-area-foot{grid-area:8/1/9/13}}',
+			'.dtu-icon{display:block}',
+			/* ---- 页头：标题 + 标语 + 分段切换 + 同步按钮，一条分隔线收口 ---- */
+			'.dtu-head{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}',
+			'.dtu-title{font-size:17px;line-height:24px;font-weight:600;letter-spacing:-.01em}',
 			'.dtu-note{color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px}',
 			'.dtu-error{color:var(--dsw-alias-state-error-primary);font-size:13px;line-height:20px}',
-			'.dtu-warn{color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:20px}',
-			'.dtu-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}',
-		'.dtu-card .dtu-stats{grid-template-columns:repeat(3,minmax(0,1fr))}',
-			'.dtu-stat{border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);padding:10px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}',
-			'.dtu-stat-label{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}',
-			'.dtu-stat-value{font-size:19px;line-height:26px;font-variant-numeric:tabular-nums}',
-			'.dtu-stat-detail{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}',
-			'.dtu-card{border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);padding:12px 14px;display:flex;flex-direction:column;gap:6px}',
-			'.dtu-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}',
+			'.dtu-warn{color:var(--dsw-alias-state-warn-primary);font-size:12px;line-height:18px}',
+			/* 分段控件：整组一个容器，选中项用反色文字（不是写死的 #fff，深色主题下才看得见） */
+			'.dtu-modes{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
+			'.dtu-mode{border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border-radius:9px;padding:4px 12px;font-size:12px;line-height:18px;cursor:pointer;font-family:inherit;transition:background .14s ease,color .14s ease,transform .1s ease}',
+			'.dtu-mode:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-3)}',
+			'.dtu-mode:active{transform:translateY(1px)}',
+			'.dtu-mode-on,.dtu-mode-on:hover{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary-invert);font-weight:600}',
+			'.dtu-head>.dtu-modes+.dtu-modes{padding-left:12px;border-left:.5px solid var(--dsw-alias-border-l1);border-radius:0;margin-left:2px}',
+			'.dtu-mode:focus-visible,.dtu-sync:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+			'.dtu-sync{border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border-radius:9px;padding:4px 12px;font-size:12px;line-height:18px;cursor:pointer;font-family:inherit;white-space:nowrap;transition:background .14s ease,color .14s ease,transform .1s ease}',
+			'.dtu-sync:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-3)}',
+			'.dtu-sync:active{transform:translateY(1px)}',
+			'.dtu-sync:disabled{cursor:default;opacity:.6;transform:none}',
+			'.dtu-sync-done{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-border-l2)}',
+			'.dtu-sync-error{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}',
+			/* ---- KPI 摘要条：一条横向轨道，竖线分隔，而不是五个并列的方盒子 ---- */
+			'.dtu-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:0;border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);overflow:hidden}',
+			'.dtu-stat{padding:10px 14px;display:flex;flex-direction:column;gap:1px;min-width:0;border-inline-start:.5px solid var(--dsw-alias-border-l1)}',
+			'.dtu-stat:first-child{border-inline-start:0}',
+			'.dtu-stat-label{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}',
+			'.dtu-stat-value{font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}',
+			'@container dtu (min-width:1600px){.dtu-stat-value{font-size:22px;line-height:30px}}',
+			'.dtu-stat-detail{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}',
+			'.dtu-card .dtu-stats{grid-template-columns:repeat(3,minmax(0,1fr));border:0;background:transparent;overflow:visible}',
+			'.dtu-card .dtu-stat{border-inline-start:0;padding:0}',
+			/* ---- 卡片：一套描边、一套圆角、一套内边距 ---- */
+			'.dtu-card{border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);padding:12px 14px 14px;display:flex;flex-direction:column;gap:8px;min-width:0}',
+			'.dtu-card-head{display:flex;flex-direction:column;gap:6px}',
+			'.dtu-titles{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}',
 			'.dtu-card-title{font-size:13px;line-height:20px;font-weight:600}',
+			'.dtu-legend{display:flex;gap:6px 14px;flex-wrap:wrap;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;padding-top:2px;border-top:.5px solid var(--dsw-alias-border-l1);margin-top:2px}',
+			'.dtu-legend-item{display:flex;align-items:center;gap:6px;max-width:210px}',
+			'.dtu-legend-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			'.dtu-legend-swatch{flex:0 0 auto;display:inline-block;width:14px;border-top:2px solid var(--dsw-alias-brand-primary)}',
+			'.dtu-legend-swatch-dash{border-top-style:dashed}',
+			/* ---- 图表 ---- */
 			'.dtu-svg{display:block;width:100%;height:auto}',
-		'.dtu-chart{position:relative}',
+			'.dtu-chart{position:relative}',
 			'.dtu-chart-fill{flex:1 1 auto;min-height:0}',
 			'.dtu-chart-fill>.dtu-svg{height:100%}',
-			'.dtu-root>.dtu-card:nth-child(4)>.dtu-chartcol{flex:1 1 auto;min-height:0}',
-		'.dtu-chartcol{display:flex;flex-direction:column;gap:8px}',
-			'.dtu-scrollx{overflow-x:auto;min-width:0}',
-			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:12px}',
-			'@media (min-width:1280px) and (max-width:1535px){.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:11px}}',
-			'@media (min-width:1280px) and (max-width:1325px){.dtu-root>.dtu-card:nth-child(4) .dtu-matrix{font-size:10px}}',
-			'.dtu-root>.dtu-card:nth-child(4) .dtu-matrix td,.dtu-root>.dtu-card:nth-child(4) .dtu-matrix th{padding:3px 3px}',
-		/* 各时段用量(全部时间)卡：图表在卡片剩余空间内垂直居中（卡片被同行更高卡片拉伸时上下留白对称） */
-		'.dtu-root>.dtu-card:nth-child(6)>.dtu-chart{flex:1 1 auto;align-items:center;display:flex;min-height:0}',
-		'.dtu-tip{position:absolute;pointer-events:none;background:var(--dsw-alias-settings-card-fill);border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 10px;font-size:11px;line-height:16px;box-shadow:0 4px 16px rgba(0,0,0,.28);white-space:nowrap;z-index:10;font-variant-numeric:tabular-nums}',
-		'.dtu-tip-label{font-weight:600;margin-bottom:3px;color:var(--dsw-alias-label-primary)}',
-		'.dtu-tip-row{display:flex;justify-content:space-between;gap:14px;color:var(--dsw-alias-label-tertiary)}',
-		'.dtu-tip-row[data-strong="true"]{color:var(--dsw-alias-label-primary);font-weight:600}',
-		'.dtu-guide{stroke:var(--dsw-alias-border-l2);stroke-width:1;stroke-dasharray:3 3}',
-		'.dtu-dot-hover{fill:var(--dsw-alias-brand-primary);stroke:var(--dsw-alias-settings-card-fill);stroke-width:2}',
+			'.dtu-chartcol{display:flex;flex-direction:column;gap:8px;min-height:0}',
+			'.dtu-area-today>.dtu-chartcol{flex:1 1 auto}',
+	
+			'.dtu-area-day>.dtu-chartcol{flex:1 1 auto;min-height:200px;max-height:230px}',
+			'.dtu-chart-flat svg{max-height:320px}',
 			'.dtu-grid{stroke:var(--dsw-alias-border-l2);stroke-width:1;stroke-dasharray:3 4}',
-		'.dtu-grid-v{stroke:var(--dsw-alias-border-l1);stroke-width:1;stroke-dasharray:3 4}',
+			'.dtu-grid-v{stroke:var(--dsw-alias-border-l1);stroke-width:1;stroke-dasharray:3 4}',
 			'.dtu-tick{fill:var(--dsw-alias-label-tertiary);font-size:11px}',
 			'.dtu-line{fill:none;stroke:var(--dsw-alias-brand-primary);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}',
 			'.dtu-area{fill:var(--dsw-alias-brand-primary);opacity:.12}',
 			'.dtu-dot{fill:var(--dsw-alias-settings-card-fill);stroke:var(--dsw-alias-brand-primary);stroke-width:2}',
-			'.dtu-table{width:100%;border-collapse:collapse;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}',
-			'.dtu-caption{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:20px;text-align:left;padding-bottom:4px}',
-			'.dtu-table th{font-weight:400;color:var(--dsw-alias-label-tertiary);text-align:right;padding:3px 6px;border-bottom:.5px solid var(--dsw-alias-border-l2)}',
-			'.dtu-table td{text-align:right;padding:3px 6px;border-bottom:.5px solid var(--dsw-alias-border-l1)}',
-			'.dtu-table th:first-child,.dtu-table td:first-child{text-align:left}',
-			'.dtu-table tr:last-child td{border-bottom:0}',
-			'.dtu-share{position:relative;height:4px;border-radius:2px;background:var(--dsw-alias-border-l1);overflow:hidden;margin:2px 0 3px;max-width:320px}',
-			'.dtu-share-fill{display:block;height:100%;border-radius:2px;background:var(--dsw-alias-brand-primary);opacity:.75}',
-			'.dtu-model-name{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-			'.dtu-modeltable td,.dtu-modeltable th{padding:6px 6px;white-space:nowrap}',
-			'.dtu-modeltable .dtu-share,.dtu-modeltable .dtu-model-name{max-width:150px}',
-			'.dtu-modeltable .dtu-pct{font-size:11px}',
-			'.dtu-matrix td,.dtu-matrix th{white-space:nowrap;padding:3px 5px}',
-			'.dtu-modeltable .dtu-share{margin:2px 0 5px}',
-			'.dtu-table tfoot td{font-weight:600;border-top:.5px solid var(--dsw-alias-border-l2);border-bottom:0}',
-			'.dtu-row-exp{cursor:pointer}',
-			'.dtu-caret{display:inline-block;width:14px;color:var(--dsw-alias-label-tertiary);font-size:10px}',
-			'.dtu-subrow td{color:var(--dsw-alias-label-tertiary);font-size:11px;padding-top:2px;padding-bottom:3px;border-bottom:.5px solid var(--dsw-alias-border-l1)}',
-			'.dtu-subrow td:first-child{padding-left:22px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			'.dtu-line-multi{fill:none;stroke-linejoin:round;stroke-linecap:round}',
+			'.dtu-dot-multi{stroke-width:2}',
+			'.dtu-line-cmp{fill:none;stroke:#e5484d;stroke-width:1.4;stroke-dasharray:5 4;opacity:.85}',
+			'.dtu-peakmark{fill:#e6c35a;font-size:11px;font-weight:600}',
 			'.dtu-bar{fill:var(--dsw-alias-brand-primary);opacity:.82;transition:opacity .12s ease}',
 			'.dtu-bar[data-dim="true"]{opacity:.28}',
 			'.dtu-bar-label{fill:var(--dsw-alias-label-tertiary);font-size:10px;font-variant-numeric:tabular-nums}',
@@ -119,23 +130,55 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-avg-label{fill:#e5484d;font-size:10px;font-weight:600}',
 			'.dtu-avg2{stroke:#b18cf2;stroke-width:1;stroke-dasharray:2 4;opacity:.9}',
 			'.dtu-avg2-label{fill:#b18cf2;font-size:10px;font-weight:600}',
-			'.dtu-mh{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			'.dtu-guide{stroke:var(--dsw-alias-border-l2);stroke-width:1;stroke-dasharray:3 3}',
+			'.dtu-dot-hover{fill:var(--dsw-alias-brand-primary);stroke:var(--dsw-alias-settings-card-fill);stroke-width:2}',
+			'.dtu-tip{position:absolute;pointer-events:none;background:var(--dsw-alias-settings-card-fill);border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 10px;font-size:11px;line-height:16px;box-shadow:0 4px 16px rgba(0,0,0,.28);white-space:nowrap;z-index:10;font-variant-numeric:tabular-nums}',
+			'.dtu-tip-label{font-weight:600;margin-bottom:3px;color:var(--dsw-alias-label-primary)}',
+			'.dtu-tip-row{display:flex;justify-content:space-between;gap:14px;color:var(--dsw-alias-label-tertiary)}',
+			'.dtu-tip-row[data-strong="true"]{color:var(--dsw-alias-label-primary);font-weight:600}',
+			/* ---- 表格：一行的信息放成一行（占比/命中率跟数字并排，不再另起一行），
+			   高度因此比旧版少一半左右；首列（模型名/时段）是唯一可伸缩的列，
+			   其余列按内容取宽，所以任何面板宽度下最后一列都不会被裁掉。 ---- */
+			'.dtu-table{width:100%;border-collapse:collapse;font-size:12px;line-height:17px;font-variant-numeric:tabular-nums}',
+			'.dtu-caption{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;text-align:left;padding-bottom:3px}',
+			'.dtu-table th{font-weight:400;color:var(--dsw-alias-label-tertiary);text-align:right;padding:3px 6px;border-bottom:.5px solid var(--dsw-alias-border-l2);white-space:nowrap}',
+			'.dtu-table td{text-align:right;padding:3px 6px;border-bottom:.5px solid var(--dsw-alias-border-l1)}',
+			'.dtu-table th:first-child,.dtu-table td:first-child{text-align:left}',
+			'.dtu-table tr:last-child td{border-bottom:0}',
+			'.dtu-table tbody tr{transition:background .12s ease}',
+			'.dtu-table tbody tr:hover{background:var(--dsw-alias-bg-layer-3)}',
+			'.dtu-table tfoot td{font-weight:600;border-top:.5px solid var(--dsw-alias-border-l2);border-bottom:0;padding-top:5px}',
 			'.dtu-num{font-variant-numeric:tabular-nums}',
 			'.dtu-strong{font-weight:600}',
 			'.dtu-sum{color:var(--dsw-alias-label-tertiary)}',
-			'.dtu-pct{display:block;color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400}',
-			'.dtu-line-multi{fill:none;stroke-linejoin:round;stroke-linecap:round}',
-			'.dtu-dot-multi{stroke-width:2}',
-			'.dtu-chart-flat svg{max-height:320px}',
-			'.dtu-card-center>.dtu-table,.dtu-card-center>.dtu-note{margin-top:auto;margin-bottom:auto}',
-			'.dtu-legend{display:flex;gap:12px;flex-wrap:wrap;color:var(--dsw-alias-label-tertiary);font-size:11px}',
-			'.dtu-legend-item{display:flex;align-items:center;gap:6px;max-width:190px}',
-			'.dtu-legend-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-			'.dtu-legend-swatch{flex:0 0 auto;display:inline-block;width:18px;border-top:2px solid var(--dsw-alias-brand-primary)}',
-			'.dtu-legend-swatch-dash{border-top-style:dashed}',
-			'.dtu-line-cmp{fill:none;stroke:#e5484d;stroke-width:1.4;stroke-dasharray:5 4;opacity:.85}',
-			'.dtu-peakmark{fill:#e6c35a;font-size:11px;font-weight:600}',
-			'.dtu-titles{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}'
+			'.dtu-pct{display:inline;margin-left:5px;color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400}',
+			'.dtu-matrix tfoot td{white-space:normal}',
+			'.dtu-matrix tfoot .dtu-pct{font-size:10px;margin-left:0}',
+			'.dtu-matrix tfoot .dtu-pct::before{content:" "}',
+			'.dtu-mh{max-width:132px;font-weight:400}',
+			'.dtu-matrix th.dtu-mh{white-space:normal;overflow:hidden;text-overflow:ellipsis;line-height:18px;overflow-wrap:anywhere;word-break:normal}',
+			'.dtu-matrix{table-layout:fixed}.dtu-matrix td,.dtu-matrix th{white-space:nowrap;padding:5px 6px;line-height:21px;overflow:hidden;text-overflow:ellipsis}.dtu-matrix th:first-child,.dtu-matrix td:first-child{width:80px}.dtu-matrix th:last-child,.dtu-matrix td:last-child{width:112px}',
+			'.dtu-scrollx{overflow-x:auto;min-width:0}',
+			
+			'.dtu-modeltable td:first-child,.dtu-modeltable th:first-child{width:99%;max-width:1px}',
+			'@container dtu (min-width:900px){.dtu-modeltable td:first-child,.dtu-modeltable th:first-child{width:34%;max-width:none}}',
+			'.dtu-modeltable td,.dtu-modeltable th{padding:6px 8px;white-space:nowrap}',
+			'.dtu-model-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			'.dtu-share{position:relative;height:3px;border-radius:2px;background:var(--dsw-alias-border-l1);overflow:hidden;margin:0 0 3px}',
+			'.dtu-share-fill{display:block;height:100%;border-radius:2px;background:var(--dsw-alias-brand-primary);opacity:.7}',
+			'.dtu-modeltable .dtu-share{margin:0 0 3px}',
+			'.dtu-row-exp{cursor:pointer}',
+			'.dtu-caret{display:inline-block;width:14px;color:var(--dsw-alias-label-tertiary);font-size:10px}',
+			'.dtu-subrow td{color:var(--dsw-alias-label-tertiary);font-size:11px;padding-top:2px;padding-bottom:3px;border-bottom:.5px solid var(--dsw-alias-border-l1)}',
+			'.dtu-subrow td:first-child{padding-left:22px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			/* 模型多的宽表在小一点的区域里降一号字，保证不出横向裁切 */
+			'@container dtu (max-width:1240px){.dtu-matrix{font-size:11px}.dtu-matrix td,.dtu-matrix th{padding:5px 5px}.dtu-modeltable{font-size:11px}.dtu-modeltable td,.dtu-modeltable th{padding:5px 5px}}',
+			'@container dtu (max-width:820px){.dtu-matrix{font-size:10px}.dtu-modeltable{font-size:11px}}',
+			/* ---- 页脚：状态行 + 警告，顶部分隔线，不再裸贴在一起 ---- */
+			'.dtu-foot{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l1)}',
+			'.dtu-foot .dtu-warn{flex:1 1 100%}',
+			/* 总账视图的子页切换：一条竖线 + 缩进，表明它是上一层按钮的子页 */
+			'.dtu-head>.dtu-modes+.dtu-modes{padding-left:12px;border-left:.5px solid var(--dsw-alias-border-l1);border-radius:0;margin-left:2px}'
 		].join('');
 		if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(CSS_ID) + ']') === null) {
 			const tag = document.createElement('style');
@@ -1177,7 +1220,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 				const bodyTitle = t(mode === 'cost' ? 'heading.cost' : 'heading');
 				const bodySubtitle = (zone) => t(mode === 'cost' ? 'subtitle.cost' : 'subtitle', { zone });
 				const zoneName = typeof state.data?.timeZone === 'string' && state.data.timeZone.length > 0 ? state.data.timeZone : 'local';
-				const plainHead = h('header', { key: 'head', className: 'dtu-head' }, [
+				const plainHead = h('header', { key: 'head', className: 'dtu-head dtu-area-head' }, [
 					h('div', { key: 'title', className: 'dtu-title' }, bodyTitle),
 					h('div', { key: 'subtitle', className: 'dtu-note' }, bodySubtitle(zoneName)),
 					modeRow
@@ -1403,15 +1446,15 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			if (sync.status === 'error' && typeof sync.detail === 'string') footnotes.push(t('sync.retry') + '：' + sync.detail);
 
 			return h(FmtContext.Provider, { value: fmt }, h('section', { className: 'dtu-root', 'data-locale-revision': localeRevision }, [
-				h('header', { key: 'head', className: 'dtu-head' }, [
+				h('header', { key: 'head', className: 'dtu-head dtu-area-head' }, [
 					h('div', { key: 'title', className: 'dtu-title' }, bodyTitle),
 					h('div', { key: 'subtitle', className: 'dtu-note' }, subtitleOf(zone)),
 				bodyModes,
-				// 子页切换放进 header 里面：section 的子元素个数与顺序必须和本机两页一模一样，
-				// 否则宽屏那套 nth-child 网格规则会把卡片挪位置（之前就是这样错位的）。
+				// 子页切换放进 header 里面：section 直接子元素的个数与顺序必须和本机两页一模一样，
+				// 宽屏网格靠 dtu-area-* 认领格子，多一个或少一个子元素都会在网格里留下空行。
 				bodyExtra === null || bodyExtra === void 0 ? null : bodyExtra
 				]),
-				h('div', { key: 'stats', className: 'dtu-stats' }, [
+				h('div', { key: 'stats', className: 'dtu-stats dtu-area-stats' }, [
 					h(StatCard, {
 						key: 'week',
 						label: t('stat.week'),
@@ -1449,7 +1492,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							: t('detail.inOut', { input: fmt(allTime.input / daysCovered), output: fmt(allTime.output / daysCovered) })
 					})
 				]),
-				h('div', { key: 'hour', className: 'dtu-card' }, [
+				h('div', { key: 'hour', className: 'dtu-card dtu-area-today' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
 						h('div', { key: 'title', className: 'dtu-card-title' }, t(mode === 'cost' ? 'card.hour.cost' : 'card.hour'))
 					]),
@@ -1498,7 +1541,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							t: t
 					})
 				]),
-				h('div', { key: 'day', className: 'dtu-card' }, [
+				h('div', { key: 'day', className: 'dtu-card dtu-area-day' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
 						h('div', { key: 'title', className: 'dtu-card-title' }, t(mode === 'cost' ? 'card.day.cost' : 'card.day')),
 						h('div', { key: 'note', className: 'dtu-note' }, dayKeys.length > 0 ? t('card.day.note', {
@@ -1540,7 +1583,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							})
 					]),
 				]),
-				h('div', { key: 'model', className: 'dtu-card dtu-card-center' }, [
+				h('div', { key: 'model', className: 'dtu-card dtu-card-center dtu-area-model' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
 						h('div', { key: 'title', className: 'dtu-card-title' }, t('card.model'))
 					]),
@@ -1555,7 +1598,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							t: t
 						})
 				]),
-				h('div', { key: 'slot', className: 'dtu-card' }, [
+				h('div', { key: 'slot', className: 'dtu-card dtu-area-slot' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
 						h('div', { key: 'titles', className: 'dtu-titles' }, [
 							h('div', { key: 'title', className: 'dtu-card-title' }, t('card.slot')),
@@ -1586,7 +1629,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							label: t('chart.slot.aria')
 						})
 				]),
-				h('div', { key: 'overview', className: 'dtu-card dtu-card-center' }, [
+				h('div', { key: 'overview', className: 'dtu-card dtu-card-center dtu-area-overview' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
 						h('div', { key: 'title', className: 'dtu-card-title' }, t('card.alltime')),
 						h('div', { key: 'note', className: 'dtu-note' }, allSince > 0 ? t(mode === 'cost' ? 'card.alltime.note.cost' : 'card.alltime.note', {
@@ -1615,7 +1658,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 							]
 						})
 				]),
-				h('div', { key: 'foot', className: 'dtu-foot' }, [
+				h('div', { key: 'foot', className: 'dtu-foot dtu-area-foot' }, [
 					h('div', { key: 'updated', className: 'dtu-note' }, t('state.updated', {
 						time: formatClock(Number(data.updatedAt) || Date.now()),
 						zone
