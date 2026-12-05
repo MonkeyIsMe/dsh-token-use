@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { historyConfig, machineBody, readRepoFile, syncHistory } from './history.js';
+import { foldNewPanelLines } from './panel-ledger.js';
 
 /**
  * Host half of the token-usage bundle.
@@ -703,7 +704,35 @@ export function apply(ctx) {
     }
   }
 
+  /* ------------------------------------------------------------------ */
+  /* 评审会账本                                                          */
+  /*                                                                     */
+  /* 「评审会」插件每发一次模型调用，就往 ~/.dsh/dsh-model-panel/usage.jsonl */
+  /* 追加一行。这里把新行读出来，折成与会话日志同一种事件喂给 fold()，       */
+  /* 于是用量面板的模型表、日/时段曲线、花费都和普通调用一样统计。          */
+  /*                                                                     */
+  /* 这台机器没装评审会、还没跑过一轮、文件正在写、文件坏了 —— 一律当作    */
+  /* 什么都没发生：读取器在 panel-ledger.js 里，任何失败都只返回原游标。     */
+  /* 折叠用字节游标做增量，重启后游标归零、账本本来就会重建，不会重复计算。  */
+  /* ------------------------------------------------------------------ */
+
+  const panelHome = process.env.DSH_HOME ?? join(homedir(), '.dsh');
+  const PANEL_LEDGER = join(panelHome, 'dsh-model-panel', 'usage.jsonl');
+  const PANEL_SESSION = 'panel';
+  /** 已吃掉的字节位置；dev/ino 变了或文件变短就当新文件重读。 */
+  let panelCursor = { device: null, inode: null, offset: 0 };
+
+  function syncPanelLedger() {
+    panelCursor = foldNewPanelLines({
+      path: PANEL_LEDGER,
+      cursor: panelCursor,
+      sessionId: PANEL_SESSION,
+      fold: (event) => fold(PANEL_SESSION, event)
+    });
+  }
+
   async function collect() {
+    syncPanelLedger();
     loadTables(ctx);
     // List the corpus first: the queue only holds what has already been discovered,
     // so a session picked up from the live feed must not starve the backlog.
@@ -1005,6 +1034,7 @@ export function apply(ctx) {
       return { ok: false, error: { code: 'token-usage/scanning', message: `历史还在扫描（剩 ${Math.max(queue.length, 1)} 个会话），扫完再点一次` } };
     }
     try {
+      syncPanelLedger();
       const { repo, machine } = historyConfig();
       return { ok: true, value: await syncHistory({ repo, machine, body: historyBody(machine) }) };
     } catch (error) {

@@ -1,6 +1,6 @@
 # dsh-token-use · DSH Token 用量面板
 
-DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.1.0**，在设置里新增一个「Token 用量」面板：
+DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.4.0**，在设置里新增一个「Token 用量」面板：
 **按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 **按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 
@@ -70,6 +70,21 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.1.0**，在设置�
   按**本地时区**归入「天」和「小时」两个桶；同时全量折叠一份**按模型**的账本。
 - 热更新：`session/event` 事件进来时即时累加；未读过的会话进队列，做一次「精确读一次」的补录。
 - 上限：单进程最多折叠 `MAX_SESSIONS = 5000` 份日志，每排一次语料清单至少间隔 `REFRESH_INTERVAL_MS = 15000` ms。
+
+### 评审会（@local/dsh-model-panel）的用量也算进来
+
+「评审会」插件每次让一个座位说话，都会往 `~/.dsh/dsh-model-panel/usage.jsonl` 追加一行：
+时间、座位名、provider、模型、四类 token、耗时、tok/s、成败。本插件在每次取数前读一遍**新增的行**
+（`panel-ledger.js`，按字节增量，只吃完整的行），折成与会话日志同一种事件交给同一个 `fold()`：
+
+- 所以评审会的用量会出现在**今天/每日图、时段×模型、按模型明细、费用页**里，口径和普通对话完全一致；
+- 它记在伪会话 id `panel` 下，面板底部的「n 个会话」会因此多 1 个（这是唯一可见的副作用）；
+- 模型名直接用座位选的模型（如 `deepseek-v4-pro` / `GLM` / `Qwen`），费用按 `prices.overrides.json` 里
+  对应费率算；没配费率的模型照旧算不出钱；
+- **没有评审会插件时它什么都不做**：文件不存在就 `statSync` 失败返回，坏行跳过，整个读取器任何异常都
+  不向外抛，所以换一台没装评审会的电脑，这个面板的行为和以前一模一样。
+
+自检：`node check-panel-ledger.mjs`（29 项：不存在、增量、半行、坏行、fold 抛错、换文件、边界值）。
 
 ## 接口（跨端契约）
 
@@ -183,6 +198,7 @@ icon.svg            侧栏图标
   仓库 README 里；不存第二份数据，版本不符的机器文件会在同步开始时被指名拒绝，免得把别人的账算错。
 - 不做系统通知、不导出 CSV —— 面板内查看；历史数据看那个仓库的 JSON。
 - 自检：`node check-client.mjs`（client.js 能否装载并导出）、`node check-pricing.cjs`（计费核心）、
+  `node check-panel-ledger.mjs`（评审会账本读取）、
   `node check-history.mjs`（72 项：A 格式与求和、B 真 git 往返、
   C 与面板逐项对齐 —— Part C 把「只用 JSON 重算出的面板数字」与「面板实际数字」在 token 页、费用页各
   比 13 项，这就是「文件里的数据够不够画每张表每张图」的验收）。
