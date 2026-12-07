@@ -7,7 +7,7 @@
 //          each number equals what the panel itself reports. This is what "the file is
 //          enough" means, and it is checked on both tabs (tokens and CNY).
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -138,6 +138,28 @@ let junk = null;
 try { junk = await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) }); } catch { junkBlocked = true; }
 rmSync(join(repo, '.DS_Store'));
 assert(junkBlocked === false && junk !== null && junk.changed === false, 'B: Finder 留下的 .DS_Store 不再挡住同步');
+// Orphan commit: a previous sync committed but its push failed; the next sync must push
+// it even though the ledger is unchanged, and must not die with "nothing to commit".
+git(['commit', '--allow-empty', '-m', 'orphan'], repo);
+const orphan = await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) });
+const unpushedAfterOrphan = Number(git(['rev-list', '--count', '@{u}..HEAD'], repo).trim());
+assert(orphan !== null && unpushedAfterOrphan === 0, 'B: 上次 push 失败留下的孤儿提交，下次同步会被补推');
+assert(orphan.changed === true, 'B: 补推按「已同步」报告，不是「已是最新」');
+// Transient push failure: the bare origin's pre-receive hook rejects the FIRST push and
+// passes the second, so pushWithRetry has to actually retry and land the commit.
+const hook = join(bare, 'hooks', 'pre-receive');
+writeFileSync(hook, '#!/bin/sh\nstate="' + bare + '/.retry-test-state"\nif [ ! -f "$state" ]; then\n  touch "$state"\n  echo "first push rejected (simulated 500)" >&2\n  exit 1\nfi\nexit 0\n');
+chmodSync(hook, 0o755);
+let transientPushed = false;
+try {
+  git(['commit', '--allow-empty', '-m', 'needs a retry'], repo);
+  await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) });
+  transientPushed = git(['rev-parse', '@{u}'], repo).trim() === git(['rev-parse', 'HEAD'], repo).trim();
+} finally {
+  rmSync(hook, { force: true });
+  rmSync(join(bare, '.retry-test-state'), { force: true });
+}
+assert(transientPushed, 'B: push 第一次被拒（模拟服务器 500）时自动重试并推上去');
 writeFileSync(join(repo, 'README.md'), '# 有人手改过\n');
 let trackedRefused = false;
 try { await syncHistory({ repo, machine: 'unit-test', body: JSON.parse(JSON.stringify(body)) }); } catch { trackedRefused = true; }

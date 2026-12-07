@@ -470,6 +470,33 @@ export function blockingChanges(statusText, machine) {
   return blocked;
 }
 
+/** Local commits not yet on the upstream branch; a clone without an upstream counts as 0. */
+async function unpushedCount(repo) {
+  try {
+    return Number((await git(['rev-list', '--count', '@{u}..HEAD'], repo)).trim()) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Push with retries. The remote has been observed to drop a single push with a transient
+ * 500; commits stay local in that case and the next sync must still push them, so a flaky
+ * attempt no longer loses a sync. A real failure (auth, branch) dies on the first try.
+ */
+async function pushWithRetry(repo, attempts = 3, baseDelayMs = 2000) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await git(['push', 'origin', 'HEAD'], repo);
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+    }
+  }
+  throw lastError;
+}
+
 /**
  * Write this machine's file, rebuild total.json, then commit and push. Nothing is
  * written before the clone is known to be clean: a dirty worktree, a diverged branch or
@@ -478,6 +505,7 @@ export function blockingChanges(statusText, machine) {
 export async function syncHistory({ repo, machine, body, log }) {
   if (!existsSync(repo)) throw new Error('历史仓库不存在：' + repo + '（先克隆到该路径，或改 ~/.dsh/dsh-token-cost/history.json）');
   await git(['rev-parse', '--git-dir'], repo);
+  const before = await unpushedCount(repo);
   await git(['fetch', 'origin'], repo);
   const blocked = blockingChanges(await git(['status', '--porcelain'], repo), machine);
   if (blocked.length > 0) throw new Error('仓库有未提交改动，先处理再同步：' + blocked.slice(0, 3).join(' / '));
@@ -518,13 +546,20 @@ export async function syncHistory({ repo, machine, body, log }) {
 
   // Only our own paths: an unrelated untracked file must not make git commit with nothing staged.
   const staged = (await git(['status', '--porcelain', '--', 'machines/' + machine + '.json', 'total.json', 'days/'], repo)).trim();
-  if (staged === '') {
+  if (staged === '' && before === 0) {
     return { changed: false, machine, repo, syncedAt: body.syncedAt, latest: latestOf(body), all: body.all };
   }
   const latest = latestOf(body);
-  await git(['add', '--', 'machines/' + machine + '.json', 'total.json', 'days/'], repo);
-  await git(['commit', '-m', machine + ': ' + (latest.date ?? '—') + ' 同步（当天 ¥' + money(latest.cost).toFixed(4) + '，累计 ¥' + money(body.all.cost).toFixed(4) + '）'], repo);
-  await git(['push', 'origin', 'HEAD'], repo);
+  // An orphan push (a previous run committed but the push failed) reaches here with nothing
+  // new to commit, and a bare `git commit` would die with "nothing to commit".
+  if (staged !== '') {
+    await git(['add', '--', 'machines/' + machine + '.json', 'total.json', 'days/'], repo);
+    await git(['commit', '-m', machine + ': ' + (latest.date ?? '—') + ' 同步（当天 ¥' + money(latest.cost).toFixed(4) + '，累计 ¥' + money(body.all.cost).toFixed(4) + '）'], repo);
+  }
+  // The server has been observed to drop a single push with a transient 500; the commits
+  // stay local and the next sync must still push them (that is the before > 0 branch above),
+  // so one flaky attempt no longer loses a sync.
+  await pushWithRetry(repo);
   const commit = (await git(['rev-parse', '--short', 'HEAD'], repo)).trim();
   return { changed: true, commit, machine, repo, syncedAt: body.syncedAt, latest, all: body.all };
 }
