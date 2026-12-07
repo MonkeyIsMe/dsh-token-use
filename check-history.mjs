@@ -364,6 +364,52 @@ assert(future.available === false && String(future.reason).includes('format 9'),
 writeFileSync(totalFile, JSON.stringify(totalBody([file], '2026-12-04T20:00:00+08:00'), null, 2));
 const legacyBack = (await call('/repo')).value;
 assert(legacyBack.available === true && legacyBack.tokens.allTime.total === tokens.allTime.total, 'D2: 退回 format 2 单文件照样能读');
+// -- Part D3: 近 7 天各机器趋势（总账页最后那张折线图的数据源）-------------------
+// 第二台机器：把第一台每个计数字段放大 3 倍（日行、时段行、模型行一起放大，
+// 所以「日行 = 时段行之和」这条不变量还在，柱状图那边才会跟着变）。
+function scaleMachine(body, k) {
+  const bump = (row) => {
+    for (const key of ['input', 'output', 'cache', 'total', 'calls', 'cost', 'costInput', 'costOutput', 'costCache']) {
+      row[key] = Math.round((Number(row[key]) || 0) * k * 10000) / 10000;
+    }
+  };
+  const copy = JSON.parse(JSON.stringify(body));
+  bump(copy.all);
+  for (const day of copy.days ?? []) {
+    for (const slot of day.slots ?? []) { bump(slot); for (const model of slot.models ?? []) bump(model); }
+    bump(day);
+  }
+  for (const model of copy.models ?? []) bump(model);
+  return copy;
+}
+const triple = scaleMachine(file, 3);
+triple.machine = 'unit-test-2';
+writeFileSync(join(repo, 'machines', 'unit-test-2.json'), JSON.stringify(triple));
+// 第三台只在窗口外有量：一条 0 线不值得上图，必须被剔掉。
+const idle = JSON.parse(JSON.stringify(triple));
+idle.machine = 'unit-test-idle';
+idle.days = (idle.days ?? []).map((day) => ({ ...day, date: '2020-01-01' }));
+writeFileSync(join(repo, 'machines', 'unit-test-idle.json'), JSON.stringify(idle));
+writeFileSync(totalFile, JSON.stringify(totalBody([file, triple], '2026-12-04T22:00:00+08:00'), null, 2));
+// 必须拿这一次 /repo 的 tokens、cost、trend 三者互查：换 total.json 之前那几页是旧账。
+const trendView = (await call('/repo')).value;
+const trend = trendView.trend;
+assert(Array.isArray(trend.days) && trend.days.join() === trendView.tokens.days.map((row) => row.key).join(), 'D3: 趋势的日期键就是近 7 天柱状图那 7 根柱子');
+assert(trend.series.map((row) => row.machine).join() === 'unit-test-2,' + CHECK_MACHINE, 'D3: 一台机器一条线、按 7 天合计降序，窗口内没量的机器不上图');
+assert(trend.series.every((row) => row.tokens.length === 7 && row.cost.length === 7), 'D3: 每条线 7 个点，与日期键一一对应');
+assert(trend.series.every((row) => row.tokens.some((value) => value > 0) && row.tokens.some((value) => value === 0)), 'D3: 有量的天有数、缺的那天补 0');
+assert(trend.days.every((_, index) => trend.series.reduce((acc, row) => acc + row.tokens[index], 0) === trendView.tokens.days[index].total), 'D3: 各机器某天相加 = 柱状图当天的 token 总量');
+assert(trend.days.every((_, index) => close(trend.series.reduce((acc, row) => acc + row.cost[index], 0), trendView.cost.days[index].total)), 'D3: 各机器某天相加 = 花费页当天的总量');
+// 每条线取的是这台机器自己那份账，不是总账：逐日照 machines/<机器>.json 的日行核。
+const ownDay = new Map(file.days.map((day) => [day.date, day]));
+const ownLine = trend.series.find((row) => row.machine === CHECK_MACHINE);
+assert(ownLine !== void 0 && trend.days.every((key, index) => ownLine.tokens[index] === (Number(ownDay.get(key)?.total) || 0)), 'D3: 单条线就是这台机器自己的日行，没拿总账凑数');
+// 只剩一台机器时也要出图（一条线也是趋势），且那台机器就是它自己。
+writeFileSync(join(repo, 'machines', 'unit-test-2.json'), JSON.stringify({ ...triple, days: [] }));
+const oneMachine = (await call('/repo')).value.trend;
+assert(oneMachine.series.map((row) => row.machine).join() === CHECK_MACHINE, 'D3: 只剩一台有量的机器时也只出那一条线');
+rmSync(join(repo, 'machines', 'unit-test-2.json'));
+rmSync(join(repo, 'machines', 'unit-test-idle.json'));
 writeFileSync(join(checkHome, 'dsh-token-cost', 'history.json'), JSON.stringify({ repo: join(root, 'gone'), machine: CHECK_MACHINE }));
 const missing = (await call('/repo')).value;
 assert(missing.available === false && String(missing.reason).includes('仓库还没克隆'), 'D: 没有克隆时 总账 直接说清原因');

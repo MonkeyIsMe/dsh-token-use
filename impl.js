@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { historyConfig, machineBody, readRepoFile, syncHistory } from './history.js';
+import { historyConfig, machineBody, readMachineTrend, readRepoFile, syncHistory } from './history.js';
 import { foldNewPanelLines } from './panel-ledger.js';
 
 /**
@@ -1069,9 +1069,13 @@ export function apply(ctx) {
         body.problem = null;
         return body;
       };
+      // 近 7 天一台机器一条线的趋势图专用：窗口取面板那 7 根柱子的同一天键序列，
+      // 所以「各机器某天相加」恒等于柱状图当天的柱子，两页/两图不会各说一套 7 天。
+      // 取不到 machines/ 时 series 为空，卡片自己就不渲染。
+      const trend = readMachineTrend({ repo: read.repo, days: window().days });
       return {
         ok: true,
-        value: { available: true, repo: read.repo, updatedAt: read.updatedAt, machines: read.machines, tokens: payload('tokens'), cost: payload('cost') }
+        value: { available: true, repo: read.repo, updatedAt: read.updatedAt, machines: read.machines, trend, tokens: payload('tokens'), cost: payload('cost') }
       };
     } catch (error) {
       return { ok: false, error: { code: 'token-usage/repo-failed', message: describe(error) } };

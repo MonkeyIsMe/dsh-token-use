@@ -1,6 +1,6 @@
 # dsh-token-use · DSH Token 用量面板
 
-DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.4.0**，在设置里新增一个「Token 用量」面板：
+DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.5.0**，在设置里新增一个「Token 用量」面板：
 **按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 **按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 
@@ -193,15 +193,28 @@ icon.svg            侧栏图标
   `(mtime, ctime, size)` 缓存，文件没变重复打开不再读盘，`repoState()` 把它还原成账本形状交给同一个 `aggregate()`，所以卡片、今日半小时折线、
   每日柱状图、时段 × 模型、按模型明细与本机两页逐项一致（`check-history.mjs` Part D 对账）。
   数字只含各台电脑已经推上来的部分；路由 `POST /api/dsh-token-usage/repo`，打开开关时才读一次。
+- 总账两页的最后多一张 **「各机器近 7 天用量趋势」**（费用页标题换成花费）：一台机器一条线，机器就是来源
+  （本机 4 台：csu-lab-402 / zionyu-mac / opencode / opencode-win，机器数变了线条跟着变）。数据源是
+  `machines/<机器>.json` 的**日行**（`days/` 明细把机器合并掉了，画不出每台一条线），
+  `history.js` 的 `readMachineTrend({ repo, days })` 按 Host 传下来的日期键逐台对齐、缺的那天补 0，
+  7 天合计为 0 的机器直接不上图（一条 0 线只会把纵轴压扁）。**日期键就是 `window().days`，也就是
+  「近 7 天」柱状图那 7 根柱子的同一天键序列**——所以「各条线某天相加」恒等于柱状图当天的柱子，
+  同一页不会出现两套「近 7 天」（`check-history.mjs` Part D3 就是这么对的，token 精确相等、CNY 容 0.02，
+  因为每台各自 round 到 4 位小数再相加）。趋势走 `renderBody` 的第 8 个参数而不是塞进 `tokens`/`cost`
+  里：那两套数据必须继续与本机两页逐字段同形（Part D2 逐字段比的就是它们）。图例每台后面灰字是这台
+  机器 7 天合计，悬停看逐日数值。卡片只在 `data-trend="on"` 时把页脚让到第 11 行（`@container` 里
+  `.dtu-area-trend{grid-area:10/1/11/13}`），本机两页不传参数 → 不渲染卡片 → 格子数与顺序一字未变。
+  `SlotLineChart` 加了个 `edgeLabels`：每个点都带标签的图会把最后一个标签改成右对齐，否则它会被
+  viewBox 右边界切掉半截（只画到「12」）；两张旧图不传这个参数，标签位置一个像素都不动。
 - 机器文件是 format 2：天 → slots（半小时，0..47）→ models，外加 format 与 sessions。半小时是面板
   最细的粒度，面板每张表都是它的汇总（小时 = 两个槽之和，时段×模型 = 按模型分组），映射表写在那个
   仓库 README 里；不存第二份数据，版本不符的机器文件会在同步开始时被指名拒绝，免得把别人的账算错。
 - 不做系统通知、不导出 CSV —— 面板内查看；历史数据看那个仓库的 JSON。
 - 自检：`node check-client.mjs`（client.js 能否装载并导出）、`node check-pricing.cjs`（计费核心）、
   `node check-panel-ledger.mjs`（评审会账本读取）、
-  `node check-history.mjs`（72 项：A 格式与求和、B 真 git 往返、
+  `node check-history.mjs`（100 项：A 格式与求和、B 真 git 往返、
   C 与面板逐项对齐 —— Part C 把「只用 JSON 重算出的面板数字」与「面板实际数字」在 token 页、费用页各
-  比 13 项，这就是「文件里的数据够不够画每张表每张图」的验收）。
+  比 13 项，这就是「文件里的数据够不够画每张表每张图」的验收）、Part D3 近 7 天各机器趋势与柱状图逐日对账。
 
 ---
 

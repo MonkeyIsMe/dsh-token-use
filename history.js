@@ -194,6 +194,49 @@ export function readRepoFile({ repo }) {
   };
 }
 
+/**
+ * 近 7 天各机器趋势：读 machines/<机器>.json 的日行，一台机器一条线。
+ *
+ * 日期键由调用方给——就是面板「近 7 天」那 7 根柱子的键，所以「各条线某天相加」
+ * 恒等于柱状图当天的柱子。同一页上的两个「近 7 天」必须同一个窗口，否则打架。
+ * 只读不写；一份机器文件坏了只少那一条线，绝不把总账整页拖坏。
+ *
+ * @returns {{ days: string[], series: Array<{ machine: string, tokens: number[], cost: number[] }> }}
+ *   数组与 days 一一对齐，缺的那天是 0；series 按 7 天 token 合计降序（图例与配色顺序即此序）。
+ */
+export function readMachineTrend({ repo, days }) {
+  const keys = (Array.isArray(days) ? days : []).filter((key) => typeof key === 'string' && key.length === 10);
+  const inWindow = new Set(keys);
+  const series = [];
+  const machinesDir = join(repo, 'machines');
+  const sumOf = (list) => list.reduce((acc, value) => acc + value, 0);
+  if (keys.length > 0 && existsSync(machinesDir)) {
+    for (const name of readdirSync(machinesDir).sort()) {
+      if (!name.endsWith('.json')) continue;
+      const file = readCachedJson(join(machinesDir, name));
+      if (file === null) continue;
+      const byDate = new Map();
+      for (const day of Array.isArray(file.days) ? file.days : []) {
+        if (typeof day?.date === 'string' && inWindow.has(day.date)) byDate.set(day.date, day);
+      }
+      const tokens = keys.map((key) => Number(byDate.get(key)?.total) || 0);
+      const cost = keys.map((key) => money(byDate.get(key)?.cost));
+      // 近 7 天一点用量都没有的机器不上图：一条 0 线只把纵轴拉扁、把图例挤满。
+      if (sumOf(tokens) === 0 && sumOf(cost) === 0) continue;
+      series.push({
+        machine: typeof file.machine === 'string' && file.machine !== '' ? file.machine : name.replace(/\.json$/, ''),
+        tokens,
+        cost
+      });
+    }
+  }
+  series.sort((left, right) =>
+    sumOf(right.tokens) - sumOf(left.tokens) ||
+    sumOf(right.cost) - sumOf(left.cost) ||
+    (left.machine < right.machine ? -1 : 1));
+  return { days: keys, series };
+}
+
 export function machineBody({ ledger, tz, machine }) {
   const dates = [...new Set([...ledger.tokens.days.keys(), ...ledger.cost.days.keys()])].sort();
   const days = dates.map((date) => {
