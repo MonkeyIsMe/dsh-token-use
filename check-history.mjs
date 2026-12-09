@@ -408,6 +408,36 @@ assert(ownLine !== void 0 && trend.days.every((key, index) => ownLine.tokens[ind
 writeFileSync(join(repo, 'machines', 'unit-test-2.json'), JSON.stringify({ ...triple, days: [] }));
 const oneMachine = (await call('/repo')).value.trend;
 assert(oneMachine.series.map((row) => row.machine).join() === CHECK_MACHINE, 'D3: 只剩一台有量的机器时也只出那一条线');
+// -- Part D4: 各机器各小时（总账页趋势图下面那张折线图的数据源）-----------------
+// 这一刻 total.json 还是 unit-test + unit-test-2 的和（393 行那次），而 machines/ 里那台 2020 年的
+// 机器是「窗口外有量」：7 天趋势会把它剔掉，但小时线是全部时间、它照样上图，两边不同源就没法互查。
+// 所以先把 D3 改过的 fixtures 复原成与 total.json 一致的那两台，再把那台挪开，最后原样放回去。
+writeFileSync(join(repo, 'machines', 'unit-test-2.json'), JSON.stringify(triple));
+const idleFile = join(repo, 'machines', 'unit-test-idle.json');
+rmSync(idleFile);
+const hourView = (await call('/repo')).value;
+const machineHours = hourView.machineHours;
+assert(Array.isArray(machineHours.hours) && machineHours.hours.join() === [...Array(24).keys()].join(), 'D4: 小时轴就是 0..23');
+assert(machineHours.series.map((row) => row.machine).join() === 'unit-test-2,' + CHECK_MACHINE, 'D4: 一台机器一条线、按全部时间合计降序');
+assert(machineHours.series.every((row) => row.tokens.length === 24 && row.cost.length === 24), 'D4: 每条线 24 个点，每个小时一个');
+assert([...Array(24).keys()].every((hour) => machineHours.series.reduce((acc, row) => acc + row.tokens[hour], 0) === hourView.tokens.hourOfDayAll[hour].total), 'D4: 各机器某小时相加 = 上面「各时段」那一行的 token 合计');
+assert([...Array(24).keys()].every((hour) => close(machineHours.series.reduce((acc, row) => acc + row.cost[hour], 0), hourView.cost.hourOfDayAll[hour].total)), 'D4: 各机器某小时相加 = 花费页同时段的总量');
+// 每条线取的是这台机器自己那份账，不是总账：逐小时照 machines/<机器>.json 的时段行核（slot 2h 与 2h+1 相加）。
+const ownHours = (body) => {
+  const out = new Array(24).fill(0);
+  for (const day of body.days ?? []) for (const slot of day.slots ?? []) {
+    const hour = Math.floor((Number(slot.slot) || 0) / 2);
+    if (hour >= 0 && hour < 24) out[hour] += Number(slot.total) || 0;
+  }
+  return out;
+};
+const ownHourLine = machineHours.series.find((row) => row.machine === CHECK_MACHINE);
+assert(ownHourLine !== void 0 && ownHours(file).every((value, hour) => ownHourLine.tokens[hour] === value), 'D4: 单条线就是这台机器自己的时段行，没拿总账凑数');
+assert(ownHourLine !== void 0 && ownHourLine.tokens.some((value) => value === 0), 'D4: 没记过的小时是 0，不是断线');
+// 一点量都没有的机器不上图：一条贴地的 0 线只把纵轴拉扁、把图例挤满（顺便把 unit-test-2 恢复成 D3 留下的空壳）。
+writeFileSync(join(repo, 'machines', 'unit-test-2.json'), JSON.stringify({ ...triple, days: [] }));
+assert((await call('/repo')).value.machineHours.series.map((row) => row.machine).join() === CHECK_MACHINE, 'D4: 一点量都没有的机器不画线');
+writeFileSync(idleFile, JSON.stringify(idle));
 rmSync(join(repo, 'machines', 'unit-test-2.json'));
 rmSync(join(repo, 'machines', 'unit-test-idle.json'));
 writeFileSync(join(checkHome, 'dsh-token-cost', 'history.json'), JSON.stringify({ repo: join(root, 'gone'), machine: CHECK_MACHINE }));

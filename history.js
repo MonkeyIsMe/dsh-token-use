@@ -237,6 +237,52 @@ export function readMachineTrend({ repo, days }) {
   return { days: keys, series };
 }
 
+/**
+ * 各机器各小时（全部时间）：读 machines/<机器>.json 的分时段行，一台机器一条线，
+ * 0..23 点各一个点（slot 2h 与 2h+1 相加）。这与仓库 README 里「各时段用量（全部时间，24 项）」
+ * 同一口径，所以各台相加恒等于总账「各时段」那张表的小时合计；一台机器取的是它自己那份文件，
+ * 不是总账摊出来的。排序按全部时间 token 合计降序，与页脚机器行同一序（图例顺序与配色即此序）。
+ * 只读不写；一份机器文件坏了只少那一条线，绝不把总账整页拖坏。
+ *
+ * @returns {{ hours: number[], series: Array<{ machine: string, tokens: number[], cost: number[] }> }}
+ *   数组与 hours 一一对齐（24 个点），没记过的小时是 0。
+ */
+export function readMachineHours({ repo }) {
+  const HOURS = 24;
+  const series = [];
+  const machinesDir = join(repo, 'machines');
+  const sumOf = (list) => list.reduce((acc, value) => acc + value, 0);
+  if (existsSync(machinesDir)) {
+    for (const name of readdirSync(machinesDir).sort()) {
+      if (!name.endsWith('.json')) continue;
+      const file = readCachedJson(join(machinesDir, name));
+      if (file === null) continue;
+      const tokens = new Array(HOURS).fill(0);
+      const cost = new Array(HOURS).fill(0);
+      for (const day of Array.isArray(file.days) ? file.days : []) {
+        for (const slot of Array.isArray(day?.slots) ? day.slots : []) {
+          const hour = Math.floor((Number(slot?.slot) || 0) / 2);
+          if (!(hour >= 0 && hour < HOURS)) continue;
+          tokens[hour] += Number(slot?.total) || 0;
+          cost[hour] += Number(slot?.cost) || 0;
+        }
+      }
+      // 一点量都没有的机器不上图：一条贴地的 0 线只把图例挤满、把纵轴拉扁。
+      if (sumOf(tokens) === 0 && sumOf(cost) === 0) continue;
+      series.push({
+        machine: typeof file.machine === 'string' && file.machine !== '' ? file.machine : name.replace(/\.json$/, ''),
+        tokens,
+        cost: cost.map(money)
+      });
+    }
+  }
+  series.sort((left, right) =>
+    sumOf(right.tokens) - sumOf(left.tokens) ||
+    sumOf(right.cost) - sumOf(left.cost) ||
+    (left.machine < right.machine ? -1 : 1));
+  return { hours: Array.from({ length: HOURS }, (_, index) => index), series };
+}
+
 export function machineBody({ ledger, tz, machine }) {
   const dates = [...new Set([...ledger.tokens.days.keys(), ...ledger.cost.days.keys()])].sort();
   const days = dates.map((date) => {

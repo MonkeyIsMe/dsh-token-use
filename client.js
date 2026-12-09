@@ -65,9 +65,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 		'@media (prefers-reduced-motion:reduce){.dtu-root{animation:none}}',
 		'.dtu-root>*{min-width:0}',
 		/* 默认（窄面板）：所有区域各占整行，顺序即阅读顺序 */
-		'.dtu-area-head,.dtu-area-stats,.dtu-area-today,.dtu-area-day,.dtu-area-hourmatrix,.dtu-area-daymatrix,.dtu-area-model,.dtu-area-slot,.dtu-area-overview,.dtu-area-trend,.dtu-area-foot{grid-column:1/-1}',
+		'.dtu-area-head,.dtu-area-stats,.dtu-area-today,.dtu-area-day,.dtu-area-hourmatrix,.dtu-area-daymatrix,.dtu-area-model,.dtu-area-slot,.dtu-area-overview,.dtu-area-hours,.dtu-area-trend,.dtu-area-foot{grid-column:1/-1}',
 		/* 宽面板（面板自身宽度 ≥900）：每块各占一整行，顺序是两张图（今日半小时、近 7 天每日）在上，两张表（各时段 × 模型、每日 × 模型）在下，再按模型、总览、各时段 */
-				'@container dtu (min-width:900px){.dtu-area-head{grid-area:1/1/2/13}.dtu-area-stats{grid-area:2/1/3/13}.dtu-area-today{grid-area:3/1/4/13}.dtu-area-day{grid-area:4/1/5/13}.dtu-area-hourmatrix{grid-area:5/1/6/13}.dtu-area-daymatrix{grid-area:6/1/7/13}.dtu-area-model{grid-area:7/1/8/13}.dtu-area-overview{grid-area:8/1/9/13}.dtu-area-slot{grid-area:9/1/10/13}.dtu-area-foot{grid-area:10/1/11/13}.dtu-area-trend{grid-area:10/1/11/13}.dtu-root[data-trend="on"] .dtu-area-foot{grid-area:11/1/12/13}}',
+				'@container dtu (min-width:900px){.dtu-area-head{grid-area:1/1/2/13}.dtu-area-stats{grid-area:2/1/3/13}.dtu-area-today{grid-area:3/1/4/13}.dtu-area-day{grid-area:4/1/5/13}.dtu-area-hourmatrix{grid-area:5/1/6/13}.dtu-area-daymatrix{grid-area:6/1/7/13}.dtu-area-model{grid-area:7/1/8/13}.dtu-area-overview{grid-area:8/1/9/13}.dtu-area-slot{grid-area:9/1/10/13}.dtu-area-foot{grid-area:10/1/11/13}.dtu-area-trend{grid-area:10/1/11/13}.dtu-area-hours{grid-area:11/1/12/13}.dtu-root[data-trend="on"] .dtu-area-foot{grid-area:11/1/12/13}.dtu-root[data-hours="on"] .dtu-area-foot{grid-area:12/1/13/13}}',
 			'.dtu-icon{display:block}',
 			/* ---- 页头：标题 + 标语 + 分段切换 + 同步按钮，一条分隔线收口 ---- */
 			'.dtu-head{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}',
@@ -275,6 +275,12 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'chart.trend.aria': '近 7 天每台机器 token 用量折线图：一台机器一条线',
 			'chart.trend.aria.cost': '近 7 天每台机器花费折线图：一台机器一条线',
 			'empty.trend': '仓库里近 7 天还没有任何机器的用量。',
+			'card.hours': '各机器各小时用量（全部时间）',
+			'card.hours.cost': '各机器各小时花费（全部时间）',
+			'card.hours.note': '一天 0–23 点累计 · 一台机器一条线（{count} 台）· 各条线逐小时相加就是上面「各时段」那一行',
+			'chart.hours.aria': '每台机器 0–23 点的 token 用量折线图：一台机器一条线',
+			'chart.hours.aria.cost': '每台机器 0–23 点的花费折线图：一台机器一条线',
+			'empty.hours': '仓库里还没有任何机器的分时段用量。',
 			'avg.label': '日均（全部时间 {days} 天）',
 			'avg.week.label': '近 7 天日均',
 			'tip.day': '{date}（{dow}）：{total} tokens，输入 {input} / 输出 {output}，{calls} 次调用',
@@ -385,6 +391,12 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'chart.trend.aria': 'Tokens per day over the last 7 days: one line per machine',
 			'chart.trend.aria.cost': 'Spend per day over the last 7 days: one line per machine',
 			'empty.trend': 'No machine recorded any usage in the last 7 days of the repository.',
+			'card.hours': 'Per-machine usage by hour (all time)',
+			'card.hours.cost': 'Per-machine spend by hour (all time)',
+			'card.hours.note': 'hours 0–23, all time · one line per machine ({count}) · the lines add up hour by hour to the row above',
+			'chart.hours.aria': 'Tokens by hour of day, one line per machine',
+			'chart.hours.aria.cost': 'Spend by hour of day, one line per machine',
+			'empty.hours': 'No machine in the repository recorded any usage by hour yet.',
 			'avg.label': 'Daily average ({days}-day span)',
 			'avg.week.label': '7-day avg',
 			'card.alltime.note': 'since {since} · {sessions} sessions · {total} tokens in total',
@@ -1279,7 +1291,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					h('button', { key: 'sub-tokens', type: 'button', className: 'dtu-mode' + (mode === 'tokens' ? ' dtu-mode-on' : ''), onClick: () => setMode('tokens') }, t('heading')),
 					h('button', { key: 'sub-cost', type: 'button', className: 'dtu-mode' + (mode === 'cost' ? ' dtu-mode-on' : ''), onClick: () => setMode('cost') }, t('heading.cost'))
 				]);
-				return renderBody(mode === 'cost' ? ledger.cost : ledger.tokens, mode, bodyTitle, bodySubtitle, [repoNote], subRow, modeRow, ledger.trend);
+				return renderBody(mode === 'cost' ? ledger.cost : ledger.tokens, mode, bodyTitle, bodySubtitle, [repoNote], subRow, modeRow, ledger.trend, ledger.machineHours);
 			}
 
 			if (state.status === 'loading') {
@@ -1294,9 +1306,9 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 
 			// 面板正文只依赖 (data, mode, 标题, 标语)：本机账本与仓库总账共用这一段，
 			// 「所有机器总账」页因此和 Token 用量 / 费用两页长得一模一样。
-			// bodyTrend：只有总账传得进来（总账的 tokens/cost 必须与本机两页逐字段同形，所以趋势不塞在
-			// 那两套数据里，单独走一个参数）。本机两页传 void 0，趋势卡就不渲染。
-			function renderBody(bodyData, bodyMode, bodyTitle, subtitleOf, bodyNotes, bodyExtra, bodyModes, bodyTrend) {
+			// bodyTrend / bodyHours：只有总账传得进来（总账的 tokens/cost 必须与本机两页逐字段同形，
+			// 所以这两张机器图不塞在那两套数据里，各走一个参数）。本机两页不传，两张卡都不渲染。
+			function renderBody(bodyData, bodyMode, bodyTitle, subtitleOf, bodyNotes, bodyExtra, bodyModes, bodyTrend, bodyHours) {
 				const mode = bodyMode;
 				const fmt = mode === 'cost' ? formatCny : formatTokens;
 				const data = bodyData;
@@ -1484,6 +1496,24 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			return key.slice(5).replace('-', '/') + ' ' + t(WEEKDAYS[dow] ?? WEEKDAYS[0]);
 		};
 
+		// 各机器各小时（只有总账传 bodyHours）：与上面那张趋势图同一个数据源（machines/<机器>.json），
+		// 只是把「日行 × 7 天」换成「时段行 × 24 小时」，所以卡片紧贴在趋势图下面、图例里也带这台机器的
+		// 全部时间合计。小时轴由 Host 给（0..23），这里只兜底长度。
+		const hours = bodyHours !== null && typeof bodyHours === 'object' ? bodyHours : null;
+		const hourAxis = hours !== null && Array.isArray(hours.hours) ? hours.hours.map(Number) : [];
+		const hourSeries = (hours !== null && Array.isArray(hours.series) ? hours.series : []).map((entry, index) => {
+			const raw = Array.isArray(mode === 'cost' ? entry.cost : entry.tokens) ? (mode === 'cost' ? entry.cost : entry.tokens) : [];
+			return {
+				key: 'hourmachine-' + String(entry.machine ?? index),
+				label: String(entry.machine ?? ''),
+				color: MODEL_COLORS[index % MODEL_COLORS.length],
+				width: 2,
+				values: hourAxis.map((_, hourIndex) => Number(raw[hourIndex]) || 0)
+			};
+		});
+		const hoursOn = hourAxis.length > 1 && hourSeries.length > 0;
+		const hoursEmpty = hourSeries.every((entry) => entry.values.every((value) => value === 0));
+
 		const dayTicks = dayRows.map((bucket, index) => [
 				t(WEEKDAYS[Array.isArray(data.days) ? Number(data.days[index].dow) || 0 : 0]),
 				dayKeys[index].slice(5).replace('-', '/')
@@ -1505,7 +1535,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			if (state.error !== null) footnotes.push(t('state.stale', { message: state.error }));
 			if (sync.status === 'error' && typeof sync.detail === 'string') footnotes.push(t('sync.retry') + '：' + sync.detail);
 
-			return h(FmtContext.Provider, { value: fmt }, h('section', { className: 'dtu-root', 'data-locale-revision': localeRevision, 'data-trend': trendOn ? 'on' : 'off' }, [
+			return h(FmtContext.Provider, { value: fmt }, h('section', { className: 'dtu-root', 'data-locale-revision': localeRevision, 'data-trend': trendOn ? 'on' : 'off', 'data-hours': hoursOn ? 'on' : 'off' }, [
 				h('header', { key: 'head', className: 'dtu-head dtu-area-head' }, [
 					h('div', { key: 'title', className: 'dtu-title' }, bodyTitle),
 					h('div', { key: 'subtitle', className: 'dtu-note' }, subtitleOf(zone)),
@@ -1760,6 +1790,43 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								edgeLabels: true,
 								t: t,
 								label: t(mode === 'cost' ? 'chart.trend.aria.cost' : 'chart.trend.aria')
+							})
+					])
+				]) : null,
+				// 总账页第二张机器图：0–23 点，一台机器一条线，紧贴在趋势图下面。
+				// 本机两页不传 bodyHours，这里就是 null，DOM 与网格格子都和改动前一字不差。
+				hoursOn ? h('div', { key: 'hours', className: 'dtu-card dtu-area-hours' }, [
+					h('div', { key: 'head', className: 'dtu-card-head' }, [
+						h('div', { key: 'titles', className: 'dtu-titles' }, [
+							h('div', { key: 'title', className: 'dtu-card-title' }, t(mode === 'cost' ? 'card.hours.cost' : 'card.hours')),
+							h('div', { key: 'note', className: 'dtu-note' }, t('card.hours.note', { count: String(hourSeries.length) }))
+						]),
+						// 图例顺序就是 Host 给的顺序（全部时间 token 合计降序，与页脚那行机器同序），
+						// 灰字那一段是这台机器一天 0–23 点的合计，不用悬停也能比大小。
+						h('div', { key: 'legend', className: 'dtu-legend' }, hourSeries.map((entry) => h('span', {
+							key: entry.key,
+							className: 'dtu-legend-item',
+							title: entry.label
+						}, [
+							h('i', { key: 'swatch', className: 'dtu-legend-swatch', style: { borderTopColor: entry.color } }),
+							h('span', { key: 'label', className: 'dtu-legend-label' }, entry.label),
+							h('span', { key: 'sum', className: 'dtu-sum' }, fmt(entry.values.reduce((acc, value) => acc + value, 0)))
+						])))
+					]),
+					h('div', { key: 'chartcol', className: 'dtu-chartcol' }, [
+						hoursEmpty
+							? h('div', { key: 'empty', className: 'dtu-note' }, t('empty.hours'))
+							: h(SlotLineChart, {
+								key: 'chart',
+								series: hourSeries,
+								count: hourAxis.length,
+								width: 1540,
+								height: 320,
+								wrapperClass: 'dtu-chart dtu-chart-flat',
+								// 每小时一个点（count 24 时 labelStep=1），最右那个标签要右对齐才不被 viewBox 切掉。
+								edgeLabels: true,
+								t: t,
+								label: t(mode === 'cost' ? 'chart.hours.aria.cost' : 'chart.hours.aria')
 							})
 					])
 				]) : null,
