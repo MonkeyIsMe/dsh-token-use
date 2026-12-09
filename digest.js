@@ -173,14 +173,14 @@ export function fingerprints(root) {
  * live, or any size/mtime disagreement all decode the log.
  * @param entry - stored entry, or undefined.
  * @param live - whether the session is live now.
- * @param fingerprint - current { size, mtimeMs }, null when the walk was unavailable,
- *   or undefined when the walk ran and does not know this session.
+ * @param fingerprint - current { size, mtimeMs }; null when the walk was unavailable,
+ *   undefined when the walk ran and does not know this session. Both mean "no evidence":
+ *   nothing is replayed, the log is decoded.
  * @returns true when the entry's rows are known to be the log's complete usage rows.
  */
 export function reusable(entry, live, fingerprint) {
   if (entry === undefined || entry === null) return false;
   if (entry.live === true || live === true) return false;
-  if (fingerprint === null) return entry.size === null;
-  if (fingerprint === undefined) return false;
+  if (fingerprint === undefined || fingerprint === null) return false;
   return entry.size === fingerprint.size && entry.mtimeMs === fingerprint.mtimeMs;
 }

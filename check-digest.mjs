@@ -86,8 +86,8 @@ console.log('Part A: digest module');
   equal('a grown log is not reusable', reusable(entry, false, { size: 9, mtimeMs: 8 }), false);
   equal('a rewritten log is not reusable', reusable(entry, false, { size: 7, mtimeMs: 9 }), false);
   equal('an unknown session in a working walk is not reusable', reusable(entry, false, void 0), false);
-  equal('a failed walk still replays a fingerprinted entry', reusable(entry, false, null), false);
-  equal('a failed walk replays a fingerprint-less entry', reusable({ ...entry, size: null, mtimeMs: null }, false, null), true);
+  equal('a failed walk replays nothing', reusable(entry, false, null), false);
+  equal('a failed walk replays nothing even without a fingerprint', reusable({ ...entry, size: null, mtimeMs: null }, false, null), false);
 
   const fpHome = tempHome('dsh-digest-fp-');
   logFile(fpHome, 'session-x', '--proj--', 12);
