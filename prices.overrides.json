@@ -1,8 +1,28 @@
 {
   "_readme": "本机 provider 模型名 → 官方价目的映射。aliases 把本地模型 id 指向官方 models/catalog 里的 id；models 可写一条 CNY 费率（cacheMiss=输入、cacheHit=缓存读/写、output=输出，单位：元/百万 token）。更高的优先级：$DSH_HOME/dsh-token-cost/prices.local.json（本机私有，不随仓库走）。",
+  "_peakNote": "高峰/低谷只按官方价目文档自带的 schedule 判定（北京时间周一至周五 9:00–12:00、14:00–18:00 为高峰，周末与中国法定节假日全天为低谷，空闲价 = 高峰价的一半）。只有官方价目文档 models 里的条目带 { offPeak, peak } 两档；catalog 条目是单一牌价（无峰谷），所以本文件把它们映射成 alias 让文档自己决定档位——别手写峰谷行，插件只有一套 schedule，写成峰谷就会套用 DeepSeek 的时钟。",
+  "_sources": {
+    "deepseek-flash": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/ — deepseek-flash = DeepSeek-V4.1-Flash-1017；官方原文：旧模型名 deepseek-v4-flash / deepseek-v4-flash-vision-exp 仍可调用，但由 V4.1-Flash-1017 提供服务并按 Flash 价格计费。空闲 1/0.02/4，高峰 2/0.04/8（元/百万 token）。",
+    "deepseek-v4-pro": "同上 — DeepSeek-V4-Pro-0813，空闲 4.5/0.15/13.5，高峰 9/0.3/27。",
+    "hy4-flash": "腾讯云混元 Hy4 flash（TokenHub 按量计费）输入 ¥0.5 / 缓存命中 ¥0.02 / 输出 ¥2 每百万 token（2026-11-16 发布期口径，官方价目文档记为 USD 0.07/0.003/0.281）。",
+    "mimo-v2.6-flash": "https://mimo.mi.com/docs/en-US/price/pay-as-you-go — mimo-v2.6-flash 输入(未命中) $0.14 / 命中 $0.0028 / 输出 $0.28（国内 ¥1 / ¥0.02 / ¥2）。",
+    "mimo-v2.5": "同上价目翻页 — mimo-v2.5 $0.21691/0.004331/0.43382；官方已公告 mimo-v2.5 于 2026-10-21 10:00（北京）下线，历史用量仍按最后一版牌价计。",
+    "qwen4-35b-a3b": "https://docs.qwencloud.com/models/qwen4-35b-a3b — 国际 $0.06 输入 / $0.003 缓存命中 / $0.36 输出 每百万 token（Global 档 $0.057/$0.339）。",
+    "qwen3.8-27b": "https://docs.qwencloud.com/developer-guides/getting-started/model-prices — qwen3.8-27b：北京 $0.424/$0.085/$1.696，新加坡 $0.5/$0.1/$3。（本机私有 prices.local.json 里另有一条 qwen3.8-27b 行，优先级更高，会盖住这里的目录价。）",
+    "glm-5.3": "https://docs.z.ai/devpack/overview 与官方价目文档 glm-5.3 = 1.4/0.26/4.4 USD（元 10.08/1.872/31.68，与 prices.local.json 的 glm 行同价）。Z.ai 另有「周一至周五每两小时算半价」的套餐折扣，那是套餐积分口径，不是按量牌价。",
+    "neohorse-1-4b": "TokenRhythm NeoHorse-1（4B/9B，Apache-2.0 开源权重）没有官方按量牌价——自部署/实验室网关不产生 API 费用，按未计价（¥0）处理。"
+  },
   "aliases": {
     "deepseek": "deepseek-v4-pro",
-    "qwen3.8-27b": "qwen-3.8-27b"
+    "qwen3.8-27b": "qwen-3.8-27b",
+    "deepseek-v4-flash-free": "deepseek-flash",
+    "deepseek-v4.1-flash-free": "deepseek-flash",
+    "hy4-flash-free": "hy4-flash",
+    "mimo-v2.5-free": "mimo-v2.5",
+    "mimo-v2.6-flash-free": "mimo-v2.6-flash",
+    "qwen4-35b-a3b-fp8": "qwen4-35b-a3b",
+    "csu-qwen3.8-27b-q8": "qwen3.8-27b",
+    "glm": "glm-5.3"
   },
   "models": {
     "qwen": {

@@ -1,6 +1,8 @@
 // Self-check for the official-rate pricing core in impl.js:  node check-pricing.cjs
 // Part A asserts the pure lookup and peak logic against a small fixture document.
-// Part B reports how this host's own models price against the real document.
+// Part B reports how this host's models price against the real document.
+// Part F asserts that every id prices.overrides.json claims to map actually resolves - the
+// DeepSeek -free ids to the official peak/off-peak pair, not to a flat catalog row.
 const fs = require('fs');
 const path = require('path');
 
@@ -147,11 +149,31 @@ if (document === null) {
 } else {
   const tables = tablesOf(document, overrides);
   console.log('official document updatedAt ' + document.updatedAt + ' | source ' + ((document.source && (document.source.zh || document.source.en)) || 'n/a'));
-  const models = ['deepseek-flash', 'DeepSeek', 'Qwen', 'GLM', 'Qwen3.8-27B', 'neohorse-1-4B'];
+  const models = [
+    'deepseek-flash', 'deepseek-v4-pro', 'DeepSeek', 'Qwen', 'GLM', 'Qwen3.6-35B-A3B', 'Qwen3.8-27B',
+    'Qwen4-35B-A3B-FP8', 'csu-qwen3.8-27b-q8', 'deepseek-v4-flash-free', 'deepseek-v4.1-flash-free',
+    'hy4-flash-free', 'mimo-v2.5-free', 'mimo-v2.6-flash-free', 'gpt-5.6', 'gpt-5.6-luna-fast', 'neohorse-1-4B'
+  ];
   for (const model of models) {
     const tiers = core.ratesFor(tables, model);
     if (tiers === null) { console.log('  ' + model + ' -> unpriced (d0)'); continue; }
     const row = (tier) => [tier.cacheMiss, tier.cacheHit, tier.output].map((value) => String(Math.round(value * 1e4) / 1e4)).join('/');
     console.log('  ' + model + ' -> CNY per 1M  offPeak ' + row(tiers.offPeak) + '  peak ' + row(tiers.peak));
   }
+
+  // F. every mapping this repo ships must resolve, and a -free id of an official model must
+  //    inherit that model's peak/off-peak pair instead of falling through to a flat catalog row.
+  const mapped = ['glm', 'qwen4-35b-a3b-fp8', 'csu-qwen3.8-27b-q8', 'hy4-flash-free', 'mimo-v2.5-free', 'mimo-v2.6-flash-free'];
+  for (const model of mapped) check('mapped id priced: ' + model, core.ratesFor(tables, model) !== null, true);
+  const flash = core.ratesFor(tables, 'deepseek-flash');
+  check('deepseek-v4-flash-free inherits deepseek-flash', core.ratesFor(tables, 'deepseek-v4-flash-free'), flash);
+  check('deepseek-v4.1-flash-free inherits deepseek-flash', core.ratesFor(tables, 'deepseek-v4.1-flash-free'), flash);
+  const shipped = core.ratesFor(tablesOf(document, {}), 'deepseek-flash');
+  check('official deepseek-flash peak is twice its off-peak', shipped !== null
+    && near(shipped.peak.cacheMiss, shipped.offPeak.cacheMiss * 2)
+    && near(shipped.peak.cacheHit, shipped.offPeak.cacheHit * 2)
+    && near(shipped.peak.output, shipped.offPeak.output * 2), true);
+  for (const failure of failures) console.log('FAIL ' + failure);
+  if (failures.length > 0) process.exit(1);
+  console.log('ok  F: every mapped id prices, DeepSeek -free ids keep the official peak/off-peak pair');
 }

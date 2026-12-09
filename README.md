@@ -1,6 +1,6 @@
 # dsh-token-use · DSH Token 用量面板
 
-DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.5.0**，在设置里新增一个「Token 用量」面板：
+DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.6.1**，在设置里新增一个「Token 用量」面板：
 **按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 **按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 
@@ -44,7 +44,7 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.5.0**，在设置�
 
 ```json
 {
-  "aliases": { "deepseek": "deepseek-v4-pro", "qwen3.8-27b": "qwen-3.8-27b" },
+  "aliases": { "deepseek": "deepseek-v4-pro", "qwen4-35b-a3b-fp8": "qwen4-35b-a3b" },
   "models": { "qwen": { "CNY": { "cacheMiss": 2.5, "cacheHit": 0.25, "output": 10 } } }
 }
 ```
@@ -52,15 +52,42 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.5.0**，在设置�
 `cacheMiss` = 输入、`cacheHit` = 缓存读/写、`output` = 输出，单位元/百万 token；
 要峰谷就写成官方的 `{ "CNY": { "offPeak": {…}, "peak": {…} } }`。
 
-自检：`node check-pricing.cjs` —— 先用内置固定文档断言查价与峰谷逻辑，再打印本机
-`deepseek-flash / DeepSeek / Qwen / GLM / Qwen3.8-27B / neohorse-1-4B` 各自解析到的费率（未计价显示 unpriced）。
+**峰谷不要手写**：插件只有文档自带的那一套 `schedule`（就是 DeepSeek 的北京时间周一~五 9:00–12:00、
+14:00–18:00），手写一条峰谷行等于把别的模型按 DeepSeek 的时钟算峰谷。所以只有文档 `models` 里的条目
+（`deepseek-flash`、`deepseek-v4-pro`）带真峰谷，命中 `catalog` 的模型一律用 `aliases` 指过去让文档定档。
+另外几家菜单上的「高峰/低谷」是**套餐积分折扣**，不是按量牌价（Z.ai 周一~五每两小时半价、
+小米 MiMo 00:00–08:00 北京 8 折），本插件按单一牌价计。
+
+本仓库随包映射（每条官方出处都写在文件里的 `_sources`）：
+
+| 本机/provider 模型名 | 指向 | 元/百万 token（未命中 / 缓存命中 / 输出） |
+|---|---|---|
+| `csu/DeepSeek`、`deepseek-v4-flash-free`、`deepseek-v4.1-flash-free` | `deepseek-flash` | 空闲 1 / 0.02 / 4，**高峰 2 / 0.04 / 8** |
+| `csu/GLM` | `glm-5.3` | 10.08 / 1.872 / 31.68 |
+| `csu/Qwen` | 本文件一条 CNY 行 | 2.5 / 0.25 / 10 |
+| `Qwen3.8-27B`、`csu-qwen3.8-27b-q8` | `qwen-3.8-27b` / `qwen3.8-27b` | 按 `prices.local.json`，没有则官方 catalog |
+| `Qwen4-35B-A3B-FP8` | `qwen4-35b-a3b` | 0.4318 / 0.0216 / 2.5907 |
+| `hy4-flash-free` | `hy4-flash` | 0.504 / 0.0216 / 2.0232 |
+| `mimo-v2.6-flash-free` | `mimo-v2.6-flash` | 1.008 / 0.0202 / 2.016 |
+| `mimo-v2.5-free` | `mimo-v2.5` | 1.5618 / 0.0312 / 3.1235 |
+| `neohorse-1-4B` | — | 开源权重（Apache-2.0），没有官方按量牌价，按未计价 ¥0 |
+
+`-free` 不是官方后缀（`CATALOG_SUFFIXES` 里没有它），这些 id 只能靠上面的 alias 映射，
+**别改成后缀剥离**：`deepseek-v4.1-flash-free` 剥成 `deepseek-v4.1-flash` 只命中 `catalog` 的单一牌价，
+官方的峰谷就丢了。catalog 的 USD 牌价 × `usdToCny`(7.2) ≈ 官网国内价（Hy4 flash 官方 ¥0.5/0.02/2，
+表里 `0.07 0.003 0.281` ×7.2 = 0.504/0.0216/2.0232）。
+
+自检：`node check-pricing.cjs` —— 先用内置固定文档断言查价与峰谷逻辑，再打印本机 17 个模型解析到的费率
+（未计价显示 unpriced），并断言本文件映射过的 id 一定解析得到、两个 DeepSeek `-free` 一定继承官方峰谷对。
 
 与官方账单的**已知差异**（有意保留）：计入 `compaction/summary`（官方只计 `assistant/message` 与 `assistant/attempt`），所以会略高于官方账单；
 官方对失败重试有抵扣、本插件没有（本机日志目前没有重试事件）；事件缺 `time` 时按当前时刻判峰谷（官方会丢弃该事件）；
 文档 `schedule` 不可读时官方整份作废、不出金额，本插件回退到默认时刻表继续出金额。
 
 **费用全是 ¥0 时**
-有文档但某模型 unpriced，就在 `prices.overrides.json` 里给它加 `aliases` 或一条费率行，重载插件生效。
+先跑 `node check-pricing.cjs` 看是哪个模型 `unpriced`，再照上面那张表在 `prices.overrides.json` 里加一条
+`aliases`（或费率行），顺手把官方出处写进 `_sources`，重载插件生效。私有覆盖
+`~/.dsh/dsh-token-cost/prices.local.json` 优先于仓库，所以仓库里补的行只影响没有私有文件的那几台机器。
 
 ## 数据从哪来
 
