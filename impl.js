@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fingerprints, loadDigest, reusable, saveDigest } from './digest.js';
 import { historyConfig, machineBody, readMachineTrend, readRepoFile, syncHistory } from './history.js';
 import { foldNewPanelLines } from './panel-ledger.js';
 
@@ -37,6 +38,8 @@ const REFRESH_INTERVAL_MS = 15_000;
 const MAX_BUCKETS_PER_SESSION = 48 * (WINDOW_DAYS + 2);
 /** Give the background corpus warm-up this long before leaving the backlog to the panel. */
 const WARM_TIMEOUT_MS = 10 * 60_000;
+/** Minimum spacing between digest-cache writes while the backlog is still draining. */
+const DIGEST_SAVE_INTERVAL_MS = 15_000;
 
 // `sessionQuery` reads the persisted corpus for the cold backlog; `connection` carries
 // the exact Fetch-route registry that publishes the summary under /api.
@@ -466,6 +469,22 @@ export function apply(ctx) {
   const allDaySlotsC = new Map();
   loadTables(ctx);
 
+  /** Per-session usage rows cached across Host restarts; see digest.js. */
+  const digestEntries = loadDigest(DSH_ROOT);
+  /** size + mtime of every session log, refreshed with the corpus listing. */
+  let fingerprintsNow = null;
+  /** Sessions whose log may have grown since the fold: never replayed from the cache. */
+  const liveTouched = new Set();
+  /** Sessions the last corpus listing reported as live. */
+  let liveIds = new Set();
+  /** Ids of the last non-empty corpus listing, so deleted sessions leave the cache. */
+  let corpusIds = null;
+  let digestDirty = false;
+  let lastDigestSave = 0;
+  let digestWriteReported = false;
+  /** Logs whose rows came from the cache instead of a decode, reported to the panel. */
+  let restored = 0;
+
   let reading = false;
   let lastRefresh = 0;
   let unreadable = 0;
@@ -480,7 +499,7 @@ export function apply(ctx) {
   }
 
   /** Add one event's usage to its session's bucket, keeping only `start` onwards. */
-  function fold(sessionId, event) {
+  function fold(sessionId, event, rows) {
     // compaction/summary is a billed side-call that carries its own model + usage; fold it like a message.
     if (event === null || typeof event !== 'object' || (event.type !== 'assistant/message' && event.type !== 'compaction/summary')) return;
     const data = event.data;
@@ -494,6 +513,18 @@ export function apply(ctx) {
     const total = positive(usage.totalTokens) || input + output + cache;
     if (input === 0 && output === 0 && total === 0 && cache === 0) return;
     const time = typeof event.time === 'number' ? event.time : Date.now();
+    const model = modelOf(event);
+    if (Array.isArray(rows)) rows.push([time, model, input, output, cache, cacheWrite, total]);
+    foldUsage(sessionId, time, model, input, output, cache, cacheWrite, total);
+  }
+
+  /**
+   * Add one parsed usage row to every ledger: the window's per-session buckets, the
+   * all-time per-model and per-day ledgers, and the per-slot ledgers the panel and the
+   * history sync read. Replaying a cached row through this function is what lets a later
+   * Host start produce the same numbers without decoding the log the row came from.
+   */
+  function foldUsage(sessionId, time, model, input, output, cache, cacheWrite, total) {
     const key = slotKey(time);
     let buckets = totals.get(sessionId);
     if (buckets === void 0) {
@@ -506,7 +537,6 @@ export function apply(ctx) {
     bucket.cache += cache;
     bucket.total += total;
     bucket.calls += 1;
-    const model = modelOf(event);
     const peak = isPeak(time, tables.schedule);
     const cost = costOf(tables, model, { input, output, cacheRead: cache, cacheWrite }, peak);
     const modelBucket = bucket.models.get(model) ?? emptyBucket();
@@ -632,7 +662,7 @@ export function apply(ctx) {
    * Fold a log read from persistence, stopping at the fork-inherited prefix (already
    * counted for the parent session) and at whatever the live feed has already folded.
    */
-  function seed(sessionId, snapshot) {
+  function seed(sessionId, snapshot, rows) {
     const events = snapshot !== null && typeof snapshot === 'object' && Array.isArray(snapshot.events) ? snapshot.events : [];
     let cut = typeof snapshot?.inheritedEventCount === 'number' ? snapshot.inheritedEventCount : 0;
     if (cut === 0) {
@@ -646,13 +676,20 @@ export function apply(ctx) {
     }
     const floor = liveFloor.get(sessionId);
     const limit = typeof floor === 'number' ? Math.min(floor, events.length) : events.length;
-    for (let index = cut; index < limit; index += 1) fold(sessionId, events[index]);
+    for (let index = cut; index < limit; index += 1) fold(sessionId, events[index], rows);
   }
 
   /** List the corpus and queue the most recent unread logs. */
   async function refresh() {
     lastRefresh = Date.now();
     const { start } = window();
+    // One filesystem walk (~0.2s for a thousand sessions, no log decoding) is what makes
+    // the cache exact: a stored row set is trusted only while its log keeps size + mtime.
+    try {
+      fingerprintsNow = fingerprints(DSH_ROOT);
+    } catch {
+      fingerprintsNow = null;
+    }
     let listed;
     try {
       listed = await ctx.sessionQuery.listSessions();
@@ -662,12 +699,21 @@ export function apply(ctx) {
     }
     const recent = [];
     const older = [];
+    const seen = new Set();
+    const live = new Set();
     for (const record of Array.isArray(listed) ? listed : []) {
       const header = record?.header;
       const id = header?.id;
-      if (typeof id !== 'string' || read.has(id) || queued.has(id)) continue;
+      if (typeof id !== 'string') continue;
+      seen.add(id);
+      if (record?.live === true) live.add(id);
+      if (read.has(id) || queued.has(id)) continue;
       const createdAt = typeof header.createdAt === 'number' ? header.createdAt : 0;
       (createdAt >= start ? recent : older).push(id);
+    }
+    if (seen.size > 0) {
+      corpusIds = seen;
+      liveIds = live;
     }
     // Today's sessions first, then the whole remaining history, oldest corpus order last.
     const room = Math.max(0, MAX_SESSIONS - read.size - queued.size);
@@ -685,16 +731,40 @@ export function apply(ctx) {
     let claimed = 0;
     try {
       const worker = async () => {
-        while (claimed < batch && queue.length > 0 && Date.now() < deadline) {
-          claimed += 1;
+        while (queue.length > 0 && Date.now() < deadline) {
           const id = queue.shift();
           if (read.has(id)) continue;
+          const live = liveIds.has(id) || liveFloor.has(id);
+          const fingerprint = fingerprintsNow === null ? null : fingerprintsNow.get(id);
+          const entry = digestEntries.get(id);
+          if (reusable(entry, live, fingerprint)) {
+            for (const row of entry.rows) foldUsage(id, row[0], row[1], row[2], row[3], row[4], row[5], row[6]);
+            read.add(id);
+            restored += 1;
+            continue;
+          }
+          // Only a decode counts against this call's batch: a cached replay is arithmetic,
+          // so a warm Host finishes the whole backlog in one pass instead of a batch a tick.
+          if (claimed >= batch) {
+            queue.unshift(id);
+            return;
+          }
+          claimed += 1;
+          const rows = [];
           try {
-            seed(id, await ctx.sessionQuery.readSession(id));
+            seed(id, await ctx.sessionQuery.readSession(id), rows);
           } catch (error) {
             unreadable += 1;
             problem = describe(error);
+            digestEntries.delete(id);
           }
+          if (fingerprint === undefined || fingerprint === null) {
+            // Nothing to compare against next start, so this log is decoded again then.
+            digestEntries.delete(id);
+          } else {
+            digestEntries.set(id, { size: fingerprint.size, mtimeMs: fingerprint.mtimeMs, live: live || liveTouched.has(id), rows });
+          }
+          digestDirty = true;
           read.add(id);
         }
       };
@@ -739,6 +809,36 @@ export function apply(ctx) {
     if (!reading && Date.now() - lastRefresh >= REFRESH_INTERVAL_MS) await refresh();
     await drain(firstRequest ? FIRST_BATCH : NEXT_BATCH);
     firstRequest = false;
+    saveDigestIfDue();
+  }
+
+  /**
+   * Persist the fold so the next Host start replays rows instead of decoding logs.
+   * Debounced while the backlog drains and always written once the queue settles, so a
+   * clean shutdown leaves a complete cache. Best-effort: a failed write costs the next
+   * start its head start and never a number in the panel.
+   */
+  function saveDigestIfDue() {
+    if (!digestDirty) return;
+    if (queue.length > 0 && Date.now() - lastDigestSave < DIGEST_SAVE_INTERVAL_MS) return;
+    for (const id of liveTouched) {
+      const entry = digestEntries.get(id);
+      if (entry !== undefined) entry.live = true;
+    }
+    if (corpusIds !== null) {
+      for (const id of [...digestEntries.keys()]) if (!corpusIds.has(id)) digestEntries.delete(id);
+    }
+    try {
+      saveDigest(DSH_ROOT, digestEntries);
+      digestDirty = false;
+      lastDigestSave = Date.now();
+    } catch (error) {
+      if (!digestWriteReported) {
+        digestWriteReported = true;
+        const warn = ctx?.logger?.warn;
+        if (typeof warn === 'function') warn.call(ctx.logger, 'dsh-token-stats: digest cache not written (' + describe(error) + '); the next Host start will rescan every log');
+      }
+    }
   }
 
   /** Build the Client payload: seven day rows plus today's hour and 30-minute rows. */
@@ -884,6 +984,7 @@ export function apply(ctx) {
       allSince: Number.isFinite(state.firstTime) ? state.firstTime : null,
       start,
       sessions,
+      restored,
       queued: queue.length,
       unreadable,
       problem: problem ?? null,
@@ -956,6 +1057,14 @@ export function apply(ctx) {
   ctx.on('session/event', (session, event) => {
     const id = session !== null && typeof session === 'object' ? session.id : void 0;
     if (typeof id !== 'string') return;
+    // A live log keeps growing after this fold, so its cached rows are never replayed:
+    // untrust the entry the moment the feed moves, not only when the next save runs.
+    liveTouched.add(id);
+    const cached = digestEntries.get(id);
+    if (cached !== undefined && cached.live !== true) {
+      cached.live = true;
+      digestDirty = true;
+    }
     if (!liveFloor.has(id)) liveFloor.set(id, typeof event?.seq === 'number' ? event.seq : 0);
     if (!read.has(id) && !queued.has(id)) {
       queued.add(id);
@@ -1118,7 +1227,10 @@ export function apply(ctx) {
     }
   }, 500);
   try {
-    ctx.on('dispose', () => clearInterval(warmTimer));
+    ctx.on('dispose', () => {
+      clearInterval(warmTimer);
+      saveDigestIfDue();
+    });
   } catch {
     // A Host without the fiber dispose event drops the timer with the process.
   }

@@ -71,6 +71,33 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.5.0**，在设置�
 - 热更新：`session/event` 事件进来时即时累加；未读过的会话进队列，做一次「精确读一次」的补录。
 - 上限：单进程最多折叠 `MAX_SESSIONS = 5000` 份日志，每排一次语料清单至少间隔 `REFRESH_INTERVAL_MS = 15000` ms。
 
+### 重启不再重扫：摘要缓存（`sessions-digest.json`）
+
+折叠语料要先把每份日志解压：本机 981 份 / 591 MiB / 31.4 万个 zstd 帧 / 71.3 万行 JSON，
+实测**单进程冷扫 49 秒**——面板刚打开时状态行的「扫描中」就是这段时间，而且每次 Host 进程重启都要重来一遍。
+
+折叠本身很便宜，贵的是「解压 + 解析」。所以把这一步的产物缓存下来（`digest.js`）：
+
+| 项 | 说明 |
+|---|---|
+| 文件 | `~/.dsh/dsh-token-cost/sessions-digest.json`（与 `history.json` 同目录），format 1，本机约 3.1 MiB |
+| 每条存什么 | 会话 id → 这份日志的 `size` + `mtime`、折叠时它是否 live、以及这次收下的**用量行** `[时间, 模型, input, output, cacheRead, cacheWrite, total]`（本机 981 会话 / 6.5 万行） |
+| 怎么用 | Host 启动读回；队列里每个会话先问 `reusable(entry, live, fingerprint)`，命中就把这些行**重放进同一个 `foldUsage()`**（与解日志那条路是同一个函数，不是第二套算法），跳过解压与解析 |
+| 实测 | 冷扫 49.2s / 981 次解码 / 42 次轮询 → 热启 **1.5s / 0 次解码 / 1 次轮询**（981 份全部命中）；缓存重放不占「每次调用 24 份」的批次预算，所以一次轮询就能把整个积压排空 |
+| 自检 | `node check-digest.mjs`；加 `--corpus` 再用真实 `~/.dsh/sessions` 跑冷/热对比 |
+
+**只在三种情况下放弃缓存重解那一份日志**（都只影响性能，不影响数字——重放的行本来就是同一次折叠会算出的行）：
+
+1. 日志的 `size` 或 `mtime` 与记录不符：说明它在本进程之外变过（另一个 Host 追加、格式迁移重写）；
+2. 该会话现在是 live，或折叠时它就是 live（`session/event` 喂过事件）：活着的日志还会长，缓存里的行必然不完整；
+3. 拿不到指纹（目录遍历失败）或会话目录名对不上 id：没有可比对的依据，一律重解。
+
+指纹来自一次目录遍历（`<DSH_HOME>/sessions/*/*/`，本机 981 个会话约 0.2 秒，只 `stat` 不解压），
+随语料清单（`REFRESH_INTERVAL_MS`）刷新。落盘是 temp + rename **原子替换**：
+多个 Host 共用同一个 `DSH_HOME` 时只会互相覆盖成同样有效的副本；写失败只在 Host 日志里警告一次，面板数字不受影响（大不了下次重扫）。
+已删除/归档的会话在保存时按最近一次非空语料清单剪掉；**删掉这个文件就等于回到今天的行为**（下次启动全量重扫），不会少一条数据。
+summary payload 多了一个 `restored` 字段（本次从缓存重放的会话数），界面暂不渲染。
+
 ### 评审会（@local/dsh-model-panel）的用量也算进来
 
 「评审会」插件每次让一个座位说话，都会往 `~/.dsh/dsh-model-panel/usage.jsonl` 追加一行：
@@ -209,9 +236,12 @@ icon.svg            侧栏图标
 - 机器文件是 format 2：天 → slots（半小时，0..47）→ models，外加 format 与 sessions。半小时是面板
   最细的粒度，面板每张表都是它的汇总（小时 = 两个槽之和，时段×模型 = 按模型分组），映射表写在那个
   仓库 README 里；不存第二份数据，版本不符的机器文件会在同步开始时被指名拒绝，免得把别人的账算错。
+- 摘要缓存是**纯加速**：它只可能让某一份日志「不必重解」，不会改变任何一行数字——缓存命中的 payload 与冷扫
+  逐字段相等（`check-digest.mjs` Part B/C 就是在比这个）。缓存文件本身丢了、坏了、版本不符，一律当空处理，下次照旧全量重扫。
 - 不做系统通知、不导出 CSV —— 面板内查看；历史数据看那个仓库的 JSON。
 - 自检：`node check-client.mjs`（client.js 能否装载并导出）、`node check-pricing.cjs`（计费核心）、
-  `node check-panel-ledger.mjs`（评审会账本读取）、
+  `node check-panel-ledger.mjs`（评审会账本读取）、`node check-digest.mjs`（摘要缓存：模块单测 +
+  宿主折叠的冷/热等价，加 `--corpus` 用真实语料跑 49s → 1.5s 的对比）、
   `node check-history.mjs`（100 项：A 格式与求和、B 真 git 往返、
   C 与面板逐项对齐 —— Part C 把「只用 JSON 重算出的面板数字」与「面板实际数字」在 token 页、费用页各
   比 13 项，这就是「文件里的数据够不够画每张表每张图」的验收）、Part D3 近 7 天各机器趋势与柱状图逐日对账。
