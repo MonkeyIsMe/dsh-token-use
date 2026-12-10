@@ -283,14 +283,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'empty.hours': '仓库里还没有任何机器的分时段用量。',
 			'avg.label': '日均（全部时间 {days} 天）',
 			'avg.week.label': '近 7 天日均',
-			'tip.day': '{date}（{dow}）：{total} tokens，输入 {input} / 输出 {output}，{calls} 次调用',
+			'tip.day': '{date}（{dow}）：{total} tokens，输入 {input} / 输出 {output}',
 			'table.day.caption': '按天明细（点击行展开分模型用量）',
 			'col.date': '日期',
 			'col.hour': '时段',
 			'col.input': '输入',
 			'col.output': '输出',
 			'col.total': '合计',
-			'col.calls': '次数',
 			'empty.day': '近 7 天还没有记录。',
 			'empty.hour': '今天还没有记录。',
 			'state.loading': '正在读取会话日志…',
@@ -405,14 +404,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'row.total': 'Total',
 			'empty.alltime': 'No model usage recorded yet.',
 			'card.day.note': '{from} to {to}',
-			'tip.day': '{date} ({dow}): {total} tokens, input {input} / output {output}, {calls} calls',
+			'tip.day': '{date} ({dow}): {total} tokens, input {input} / output {output}',
 			'table.day.caption': 'Per-day detail (click a row to expand per-model usage)',
 			'col.date': 'Date',
 			'col.hour': 'Hour',
 			'col.input': 'Input',
 			'col.output': 'Output',
 			'col.total': 'Total',
-			'col.calls': 'Calls',
 			'empty.day': 'Nothing recorded in the last 7 days yet.',
 			'empty.hour': 'Nothing recorded today yet.',
 			'state.loading': 'Reading session logs…',
@@ -681,8 +679,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					tipRow('input', t('col.input'), fmt(row.input)),
 					row.cache > 0 ? tipRow('cache', t('col.cache'), fmt(row.cache)) : null,
 					tipRow('output', t('col.output'), fmt(row.output)),
-					tipRow('total', t('col.total'), fmt(row.total), true),
-					tipRow('calls', t('col.calls'), String(row.calls))
+					tipRow('total', t('col.total'), fmt(row.total), true)
 				]);
 			}
 			return h('div', { className: fill ? 'dtu-chart dtu-chart-fill' : 'dtu-chart', ref: fill ? boxRef : void 0 }, [svg, tip]);
@@ -1017,7 +1014,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const total = props.total;
 			return h('table', { className: 'dtu-table dtu-modeltable' }, [
 				h('caption', { key: 'caption', className: 'dtu-caption' }, props.caption),
-				h('thead', { key: 'head' }, h('tr', null, [t('col.model'), t('col.input'), t('col.cache'), t('col.output'), t('col.total'), t('col.calls'), t('col.share')].map((column) => h('th', {
+				h('thead', { key: 'head' }, h('tr', null, [t('col.model'), t('col.input'), t('col.cache'), t('col.output'), t('col.total'), t('col.share')].map((column) => h('th', {
 					title: column === t('col.cache') ? t('hint.cache') : void 0,
 					key: column,
 					scope: 'col'
@@ -1036,7 +1033,6 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 						]),
 						h('td', { key: `${index}-2` }, fmt(row.output)),
 						h('td', { key: `${index}-3` }, fmt(row.total)),
-						h('td', { key: `${index}-4` }, String(row.calls)),
 								h('td', { key: `${index}-5` }, share.toFixed(1) + '%')
 					]);
 				})),
@@ -1747,7 +1743,6 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								[fmt(allTime.cache), h('span', { key: 'hit', className: 'dtu-pct' }, hitRateTotal([...allTokenRows.values()]))],
 								fmt(allTime.output),
 								fmt(allTime.total),
-								String(allTime.calls),
 								allTime.total > 0 ? '100%' : '—'
 							]
 						})
