@@ -172,6 +172,13 @@ if (document === null) {
   for (const spelling of ['Qwen3.8-27B', 'vlabqwen/Qwen3.8-27B', 'csu-qwen3.8-27b-q8']) {
     check('one price for ' + spelling, core.ratesFor(tables, spelling), qwenRow);
   }
+  // Every name the merge table folds away must stay priced, and merge to the same number: a
+  // rename may regroup the ledger, never reprice it.
+  const names = readJson(path.join(__dirname, 'prices.overrides.json')).names || {};
+  for (const [from, to] of Object.entries(names)) {
+    check('merged id stays priced: ' + from, core.ratesFor(tables, from) !== null, true);
+    check('merge keeps the price: ' + from + ' -> ' + to, core.ratesFor(tables, from), core.ratesFor(tables, to));
+  }
   const flash = core.ratesFor(tables, 'deepseek-flash');
   check('deepseek-v4-flash-free inherits deepseek-flash', core.ratesFor(tables, 'deepseek-v4-flash-free'), flash);
   check('deepseek-v4.1-flash-free inherits deepseek-flash', core.ratesFor(tables, 'deepseek-v4.1-flash-free'), flash);

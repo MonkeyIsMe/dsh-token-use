@@ -12,6 +12,10 @@
     "glm-5.3": "https://docs.z.ai/devpack/overview 与官方价目文档 glm-5.3 = 1.4/0.26/4.4 USD（元 10.08/1.872/31.68，与 prices.local.json 的 glm 行同价）。Z.ai 另有「周一至周五每两小时算半价」的套餐折扣，那是套餐积分口径，不是按量牌价。",
     "neohorse-1-4b": "TokenRhythm NeoHorse-1（4B/9B，Apache-2.0 开源权重）没有官方按量牌价——自部署/实验室网关不产生 API 费用，按未计价（¥0）处理。"
   },
+  "_namesNote": "同名合并表：键是网关上报的那个写法，值是账本与面板里该用的名字。折叠用量时按这张表归一，所以一个部署不会在「按模型」里占两行。键按裸 id（小写、去 provider 前缀）匹配；这张表只改名字，不改价——价由 aliases/models 决定，check-pricing 会断言合并前后同价。",
+  "names": {
+    "csu-qwen3.8-27b-q8": "Qwen3.8-27B"
+  },
   "aliases": {
     "deepseek": "deepseek-v4-pro",
     "deepseek-v4-flash-free": "deepseek-flash",

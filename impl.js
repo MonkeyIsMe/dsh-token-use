@@ -160,6 +160,18 @@ function bareModelId(modelId) {
   return raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw;
 }
 
+/**
+ * One name per model: a gateway spelling listed in the tables' names map folds into the name
+ * the panel and the ledger already use, so one deployment never shows up as two rows. The
+ * entry is keyed by bare id and must not move the price - that is what the price aliases are
+ * for, and check-pricing asserts the two agree.
+ */
+function mergedModelName(tables, modelId) {
+  const bare = bareModelId(modelId);
+  const merged = bare === null || tables.names === undefined ? null : tables.names[bare];
+  return typeof merged === 'string' && merged !== '' ? merged : modelId;
+}
+
 /** Minutes since midnight of an HH:MM clock, or null. */
 function clockMinutes(text) {
   const match = /^(\d{1,2}):(\d{2})$/.exec(String(text === null || text === undefined ? '' : text));
@@ -400,16 +412,19 @@ function loadTables(ctx) {
   const document = pickDocument(officialFiles.map((file) => documentOf(readJson(file))), Date.now());
   const models = {};
   const aliases = {};
+  const names = {};
   for (const file of overrideFiles) {
     const raw = readJson(file);
     if (raw === null || typeof raw !== 'object') continue;
     Object.assign(models, lowerKeys(raw.models));
     Object.assign(aliases, lowerKeys(raw.aliases));
+    Object.assign(names, lowerKeys(raw.names));
   }
   tables = {
     loaded: true,
     models,
     aliases,
+    names,
     documentModels: lowerKeys(document === null ? null : document.models),
     documentAliases: lowerKeys(document === null ? null : document.aliases),
     catalog: lowerKeys(document === null ? null : document.catalog),
@@ -525,6 +540,7 @@ export function apply(ctx) {
    * Host start produce the same numbers without decoding the log the row came from.
    */
   function foldUsage(sessionId, time, model, input, output, cache, cacheWrite, total) {
+    model = mergedModelName(tables, model);
     const key = slotKey(time);
     let buckets = totals.get(sessionId);
     if (buckets === void 0) {

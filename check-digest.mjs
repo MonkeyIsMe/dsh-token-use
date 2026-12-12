@@ -255,6 +255,17 @@ function stable(payload) {
   equal('a live event folds on top of the restored rows', afterFeed - beforeFeed, 41);
   liveFeed.dispose();
   equal('the session with a live event is stored untrusted', loadDigest(home).get('session-quiet').live, true);
+
+  // One deployment, one row: the gateway spelling folds into the canonical name the panel and
+  // the ledger use, and the merged row keeps the tokens it brought.
+  const mergeFeed = await runHost({ home, sessions: [seeded, grown, quiet] });
+  await mergeFeed.settle();
+  mergeFeed.emit({ id: 'session-quiet' }, usage(now, 'csu-qwen3.8-27b-q8', 500, 50, 0));
+  const mergeBody = await mergeFeed.body();
+  mergeFeed.dispose();
+  const mergeRows = mergeBody.allTimeByModel.map((row) => row.model).sort();
+  equal('the gateway alias folds into one row', JSON.stringify(mergeRows), JSON.stringify(['DeepSeek', 'GLM', 'Qwen', 'Qwen3.8-27B']));
+  equal('the merged row keeps the tokens', mergeBody.allTimeByModel.find((row) => row.model === 'Qwen3.8-27B').input, 500);
   const afterFeedRun = await runHost({ home, sessions: [seeded, grown, quiet] });
   await afterFeedRun.settle();
   afterFeedRun.dispose();

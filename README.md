@@ -1,6 +1,6 @@
 # dsh-token-use · DSH Token 用量面板
 
-DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.7.2**，在设置里新增一个「Token 用量」面板：
+DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.7.3**，在设置里新增一个「Token 用量」面板：
 **按天 / 按半小时**的用量图表，加上**全时段按模型**的总览。
 
 数据全部来自**本机 DSH 的会话日志**，不联网、不上传、不依赖任何外部服务。
@@ -64,7 +64,7 @@ DSH（DeepSeek Harness）插件 **`@local/dsh-token-stats` v1.7.2**，在设置�
 | `csu/DeepSeek`、`deepseek-v4-flash-free`、`deepseek-v4.1-flash-free` | `deepseek-flash` | 空闲 1 / 0.02 / 4，**高峰 2 / 0.04 / 8** |
 | `csu/GLM` | `glm-5.3` | 10.08 / 1.872 / 31.68 |
 | `csu/Qwen` | 本文件一条 CNY 行 | 2.5 / 0.25 / 10 |
-| `Qwen3.8-27B`、`csu-qwen3.8-27b-q8` | 仓库自己的 `models["qwen3.8-27b"]` | 官方原始价 3.0528/0.612/12.2112 元每百万（平铺，无峰谷）；四台机器读同一行，不再由各机 `prices.local.json` 决定 |
+| `Qwen3.8-27B`、`csu-qwen3.8-27b-q8` | 仓库自己的 `models["qwen3.8-27b"]` | 官方原始价 3.0528/0.612/12.2112 元每百万（平铺，无峰谷）；四台机器读同一行，不再由各机 `prices.local.json` 决定。两个写法在折叠时由 `names` 表并成 `Qwen3.8-27B` 一行（只改名字，不改价） |
 | `Qwen4-35B-A3B-FP8` | `qwen4-35b-a3b` | 0.4318 / 0.0216 / 2.5907 |
 | `hy4-flash-free` | `hy4-flash` | 0.504 / 0.0216 / 2.0232 |
 | `mimo-v2.6-flash-free` | `mimo-v2.6-flash` | 1.008 / 0.0202 / 2.016 |
