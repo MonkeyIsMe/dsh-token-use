@@ -165,6 +165,13 @@ if (document === null) {
   //    inherit that model's peak/off-peak pair instead of falling through to a flat catalog row.
   const mapped = ['glm', 'qwen4-35b-a3b-fp8', 'csu-qwen3.8-27b-q8', 'hy4-flash-free', 'mimo-v2.5-free', 'mimo-v2.6-flash-free'];
   for (const model of mapped) check('mapped id priced: ' + model, core.ratesFor(tables, model) !== null, true);
+  // G. one model, one price: every spelling of the gateway's qwen3.8-27b - with or without a
+  //    provider prefix, the alias, and the bare official id - must land on the same row.
+  const qwenRow = core.ratesFor(tables, 'qwen3.8-27b');
+  check('qwen3.8-27b row priced', qwenRow !== null, true);
+  for (const spelling of ['Qwen3.8-27B', 'vlabqwen/Qwen3.8-27B', 'csu-qwen3.8-27b-q8']) {
+    check('one price for ' + spelling, core.ratesFor(tables, spelling), qwenRow);
+  }
   const flash = core.ratesFor(tables, 'deepseek-flash');
   check('deepseek-v4-flash-free inherits deepseek-flash', core.ratesFor(tables, 'deepseek-v4-flash-free'), flash);
   check('deepseek-v4.1-flash-free inherits deepseek-flash', core.ratesFor(tables, 'deepseek-v4.1-flash-free'), flash);

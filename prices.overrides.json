@@ -14,7 +14,6 @@
   },
   "aliases": {
     "deepseek": "deepseek-v4-pro",
-    "qwen3.8-27b": "qwen-3.8-27b",
     "deepseek-v4-flash-free": "deepseek-flash",
     "deepseek-v4.1-flash-free": "deepseek-flash",
     "hy4-flash-free": "hy4-flash",
@@ -25,6 +24,10 @@
     "glm": "glm-5.3"
   },
   "models": {
+    "qwen3.8-27b": {
+      "_source": "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-27b — qwen3.8-27b 官方原始价目（不含促销）：输入 $0.424 / 缓存命中 $0.085 / 输出 $1.696 每百万 token，×7.2 = 3.0528/0.612/12.2112 元。这一段写进仓库而不是靠各机 prices.local.json，是因为同一个模型在四台机器上必须同一个价。",
+      "CNY": { "cacheMiss": 3.0528, "cacheHit": 0.612, "output": 12.2112 }
+    },
     "qwen": {
       "_source": "dsh-claude-style 皮肤 billingTable 里的 Qwen|2.5|0.25|10 行",
       "CNY": { "cacheMiss": 2.5, "cacheHit": 0.25, "output": 10 }
