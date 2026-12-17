@@ -10,6 +10,7 @@ const cases = [
 	['tokens', 200e6, 4], ['tokens', 250e6, 5], ['tokens', 300e6, 6], ['tokens', 349e6, 6],
 	['tokens', 350e6, 7], ['tokens', 400e6, 8], ['tokens', 450e6, 9], ['tokens', 499e6, 9],
 	['tokens', 500e6, 10], ['tokens', 999e6, 10],
+	['tokens', 1000e6, 11], ['tokens', 1499e6, 11], ['tokens', 1500e6, 12], ['tokens', 1999e6, 12], ['tokens', 2000e6, 13], ['tokens', 99999e6, 13],
 	['cost', 0, -1], ['cost', 299.99, 0], ['cost', 300, 1], ['cost', 500, 2], ['cost', 800, 3],
 	['cost', 1000, 4], ['cost', 1500, 5], ['cost', 2000, 6], ['cost', 99999, 6]
 ];
@@ -17,7 +18,7 @@ for (const [scale, value, want] of cases) {
 	const got = dayTierIndex(scale, value);
 	if (got !== want) throw new Error(scale + ' ' + value + ': index ' + got + ', want ' + want);
 }
-const wantTiers = { tokens: 11, cost: 7 };
+const wantTiers = { tokens: 14, cost: 7 };
 for (const scale of ['tokens', 'cost']) {
 	const list = dayTierList(scale);
 	if (list.length !== wantTiers[scale]) throw new Error(scale + ': ' + list.length + ' tiers, want ' + wantTiers[scale]);

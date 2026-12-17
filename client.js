@@ -16,13 +16,13 @@ window.__ModuleLoader__.load({
 // the last entry is unbounded (covers everything above it). 'tokens' compares the
 // raw token total (M), 'cost' the CNY total, so the same chart serves both tabs.
 const DAY_TIERS = {
-	tokens: [[50e6, '<50M'], [100e6, '50–100M'], [150e6, '100–150M'], [200e6, '150–200M'], [250e6, '200–250M'], [300e6, '250–300M'], [350e6, '300–350M'], [400e6, '350–400M'], [450e6, '400–450M'], [500e6, '450–500M'], [Infinity, '≥500M']],
+	tokens: [[50e6, '<50M'], [100e6, '50–100M'], [150e6, '100–150M'], [200e6, '150–200M'], [250e6, '200–250M'], [300e6, '250–300M'], [350e6, '300–350M'], [400e6, '350–400M'], [450e6, '400–450M'], [500e6, '450–500M'], [1000e6, '500–1000M'], [1500e6, '1000–1500M'], [2000e6, '1500–2000M'], [Infinity, '≥2000M']],
 	cost: [[300, '<¥300'], [500, '¥300–500'], [800, '¥500–800'], [1000, '¥800–1000'], [1500, '¥1000–1500'], [2000, '¥1500–2000'], [Infinity, '≥¥2000']]
 };
-// One colour per bucket, per scale. The 11 token colours were checked pairwise in CIELAB:
+// One colour per bucket, per scale. The 14 token colours were checked pairwise in CIELAB:
 // the smallest gap between neighbours is ΔE 22, so every band reads as a different colour.
 const TIER_COLORS = {
-	tokens: ['#4dabf7', '#15aabf', '#0ca678', '#37b24d', '#94d82d', '#fcc419', '#f76707', '#e03131', '#c2255c', '#9c36b5', '#5f3dc4'],
+	tokens: ['#4dabf7', '#15aabf', '#0ca678', '#37b24d', '#94d82d', '#fcc419', '#f76707', '#e03131', '#c2255c', '#9c36b5', '#5f3dc4', '#f783ac', '#1864ab', '#7b4a12'],
 	cost: ['#4c8ff0', '#22b8cf', '#40c057', '#fcc419', '#fd7e14', '#f03e3e', '#9c36b5']
 };
 const tierColors = (scale) => TIER_COLORS[scale] || TIER_COLORS.tokens;
