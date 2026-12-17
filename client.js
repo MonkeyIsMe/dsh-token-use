@@ -22,7 +22,7 @@ const DAY_TIERS = {
 // One colour per bucket, per scale. The 14 token colours were checked pairwise in CIELAB:
 // the smallest gap between neighbours is ΔE 22, so every band reads as a different colour.
 const TIER_COLORS = {
-	tokens: ['#4dabf7', '#15aabf', '#0ca678', '#37b24d', '#94d82d', '#fcc419', '#f76707', '#e03131', '#c2255c', '#9c36b5', '#5f3dc4', '#f783ac', '#1864ab', '#7b4a12'],
+	tokens: ['#4dabf7', '#15aabf', '#0ca678', '#37b24d', '#94d82d', '#fcc419', '#f76707', '#e03131', '#c2255c', '#9c36b5', '#5f3dc4', '#f783ac', '#1864ab', '#b197fc'],
 	cost: ['#4c8ff0', '#22b8cf', '#40c057', '#fcc419', '#fd7e14', '#f03e3e', '#9c36b5']
 };
 const tierColors = (scale) => TIER_COLORS[scale] || TIER_COLORS.tokens;
