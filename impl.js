@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fingerprints, loadDigest, reusable, saveDigest } from './digest.js';
-import { historyConfig, machineBody, readMachineHours, readMachineTrend, readRepoFile, syncHistory } from './history.js';
+import { historyConfig, machineBody, readMachineHours, readMachineTodayHours, readMachineTrend, readRepoFile, syncHistory } from './history.js';
 import { foldNewPanelLines } from './panel-ledger.js';
 
 /**
@@ -1201,9 +1201,12 @@ export function apply(ctx) {
       // 各机器各小时（全部时间）：与趋势同一个数据源（machines/<机器>.json），换成时段行。
       // 和 trend 一样单独走一个字段：tokens/cost 必须与本机两页逐字段同形，别往里塞总账专属的东西。
       const machineHours = readMachineHours({ repo: read.repo });
+      // 今日各来源每小时：同一个数据源，只取今日那一行（日期键就是近 7 天柱子的最后一天）。
+      const todayKey = window().days[window().days.length - 1];
+      const machineTodayHours = readMachineTodayHours({ repo: read.repo, day: todayKey });
       return {
         ok: true,
-        value: { available: true, repo: read.repo, updatedAt: read.updatedAt, machines: read.machines, trend, machineHours, tokens: payload('tokens'), cost: payload('cost') }
+        value: { available: true, repo: read.repo, updatedAt: read.updatedAt, machines: read.machines, trend, machineHours, machineTodayHours, tokens: payload('tokens'), cost: payload('cost') }
       };
     } catch (error) {
       return { ok: false, error: { code: 'token-usage/repo-failed', message: describe(error) } };

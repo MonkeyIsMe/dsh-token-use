@@ -440,6 +440,42 @@ assert((await call('/repo')).value.machineHours.series.map((row) => row.machine)
 writeFileSync(idleFile, JSON.stringify(idle));
 rmSync(join(repo, 'machines', 'unit-test-2.json'));
 rmSync(join(repo, 'machines', 'unit-test-idle.json'));
+// -- Part D5: 今日各来源每小时（总账页「各时段用量（全部时间）」上面那张折线图）-------
+// 复原成与 total.json 一致的两台（unit-test + unit-test-2），今日各小时才能和总账互查。
+writeFileSync(join(repo, 'machines', 'unit-test-2.json'), JSON.stringify(triple));
+const todayView = (await call('/repo')).value;
+const machineToday = todayView.machineTodayHours;
+assert(machineToday.day === todayView.tokens.days[todayView.tokens.days.length - 1].key, 'D5: 取的就是今日那根柱子的同一天键');
+assert(Array.isArray(machineToday.hours) && machineToday.hours.join() === [...Array(24).keys()].join(), 'D5: 小时轴就是 0..23');
+assert(machineToday.series.map((row) => row.machine).join() === 'unit-test-2,' + CHECK_MACHINE, 'D5: 一个来源一条线、按今日合计降序');
+assert(machineToday.series.every((row) => row.tokens.length === 24 && row.cost.length === 24), 'D5: 每条线 24 个点，每个小时一个');
+assert([...Array(24).keys()].every((hour) => machineToday.series.reduce((acc, row) => acc + row.tokens[hour], 0) === todayView.tokens.hours[hour].total), 'D5: 各来源某小时相加 = 今日 24 小时行（token）');
+assert([...Array(24).keys()].every((hour) => close(machineToday.series.reduce((acc, row) => acc + row.cost[hour], 0), todayView.cost.hours[hour].total)), 'D5: 各来源某小时相加 = 今日 24 小时行（花费）');
+// 单条线只取这台机器今天的时段行，昨天的不算。
+const ownTodayHours = (machineFile) => {
+  const day = (machineFile.days ?? []).find((row) => row.date === machineToday.day);
+  const out = new Array(24).fill(0);
+  for (const slot of day?.slots ?? []) {
+    const hour = Math.floor((Number(slot.slot) || 0) / 2);
+    if (hour >= 0 && hour < 24) out[hour] += Number(slot.total) || 0;
+  }
+  return out;
+};
+const ownTodayLine = machineToday.series.find((row) => row.machine === CHECK_MACHINE);
+assert(ownTodayLine !== void 0 && ownTodayHours(file).every((value, hour) => ownTodayLine.tokens[hour] === value), 'D5: 单条线就是这台机器今天自己的时段行，没拿总账凑数');
+assert(ownTodayLine !== void 0 && ownTodayLine.tokens.reduce((acc, value) => acc + value, 0) === Number((file.days ?? []).find((row) => row.date === machineToday.day)?.total), 'D5: 今日线合计 = 这台机器今天的日行总量（不掺昨天）');
+assert(ownTodayLine !== void 0 && ownTodayLine.tokens.some((value) => value === 0), 'D5: 今天没记过的小时是 0，不是断线');
+// 只有昨天有量的来源不上今日图。
+const stale = JSON.parse(JSON.stringify(triple));
+stale.machine = 'unit-test-stale';
+stale.days = (stale.days ?? []).map((day) => ({ ...day, date: yesterday }));
+writeFileSync(join(repo, 'machines', 'unit-test-stale.json'), JSON.stringify(stale));
+assert((await call('/repo')).value.machineTodayHours.series.map((row) => row.machine).join() === 'unit-test-2,' + CHECK_MACHINE, 'D5: 只有昨天有量的来源不上今日图');
+rmSync(join(repo, 'machines', 'unit-test-stale.json'));
+// 今天一台来源都没有量时 series 为空（卡片自己就不渲染）。
+writeFileSync(join(repo, 'machines', 'unit-test.json'), JSON.stringify({ ...file, days: (file.days ?? []).filter((day) => day.date !== today) }));
+writeFileSync(join(repo, 'machines', 'unit-test-2.json'), JSON.stringify({ ...triple, days: [] }));
+assert((await call('/repo')).value.machineTodayHours.series.length === 0, 'D5: 今天一台来源都没量时不出线');
 writeFileSync(join(checkHome, 'dsh-token-cost', 'history.json'), JSON.stringify({ repo: join(root, 'gone'), machine: CHECK_MACHINE }));
 const missing = (await call('/repo')).value;
 assert(missing.available === false && String(missing.reason).includes('仓库还没克隆'), 'D: 没有克隆时 总账 直接说清原因');

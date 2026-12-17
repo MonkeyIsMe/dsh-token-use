@@ -269,6 +269,16 @@ icon.svg            侧栏图标
   `data-hours="on"` 时再让到第 12 行。线条按**全部时间**合计降序（与页脚那行机器同序），一点量都没有的
   机器不上图；图例每台后面灰字是这台机器一天 0–23 点的合计。x 轴每小时一个刻度（`HH:00`、24 个），
   所以复用 `edgeLabels` 把最后一个刻度右对齐。
+- 「各时段用量（全部时间）」上面还有一张 **「今日各来源每小时用量」**（费用页标题换成花费）：
+  一台机器（来源）一条线，只取今天 00:00–23:59 的时段行（x 轴 0–23 点，24 个点）。
+  `readMachineTodayHours({ repo, day })` 读 `machines/<机器>.json` 里 `date === day` 的那一行，
+  把当天 `slots` 按 `⌊slot ÷ 2⌋` 归到小时，所以**各条线逐小时相加恒等于今日 24 小时行**
+  （`check-history.mjs` Part D5 对账：token 精确相等、CNY 容 0.02，并逐小时核回单台机器自己今天的时段行、
+  确认昨天的不掺进来、今天没量的来源不上图）。日期键就是面板「今日」那个键（`window().days` 的最后一天）；
+  数据走总账 payload 的 `machineTodayHours` 字段，经 `renderBody` 的第 10 个参数 `bodyTodayHours`
+  进客户端，本机两页不传 → 卡片不渲染。卡片只在总账且 `data-todayhours="on"` 时占第 9 行，
+  把「各时段」和页脚/趋势/各机器各小时依次往下让一行（CSS 里那组 `[data-todayhours]` 规则）。
+  图例每台后面灰字是这台机器今天的合计。
 - 机器文件是 format 2：天 → slots（半小时，0..47）→ models，外加 format 与 sessions。半小时是面板
   最细的粒度，面板每张表都是它的汇总（小时 = 两个槽之和，时段×模型 = 按模型分组），映射表写在那个
   仓库 README 里；不存第二份数据，版本不符的机器文件会在同步开始时被指名拒绝，免得把别人的账算错。
@@ -278,10 +288,10 @@ icon.svg            侧栏图标
 - 自检：`node check-client.mjs`（client.js 能否装载并导出）、`node check-pricing.cjs`（计费核心）、
   `node check-panel-ledger.mjs`（评审会账本读取）、`node check-digest.mjs`（摘要缓存：模块单测 +
   宿主折叠的冷/热等价，加 `--corpus` 用真实语料跑 49s → 1.5s 的对比）、
-  `node check-history.mjs`（108 项：A 格式与求和、B 真 git 往返、
+  `node check-history.mjs`（119 项：A 格式与求和、B 真 git 往返、
   C 与面板逐项对齐 —— Part C 把「只用 JSON 重算出的面板数字」与「面板实际数字」在 token 页、费用页各
   比 13 项，这就是「文件里的数据够不够画每张表每张图」的验收）、Part D3 近 7 天各机器趋势与柱状图逐日
-  对账、Part D4 各机器各小时与「各时段」表逐小时对账。
+  对账、Part D4 各机器各小时与「各时段」表逐小时对账、Part D5 今日各来源每小时与今日 24 小时行逐小时对账。
 
 ---
 

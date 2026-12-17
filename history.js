@@ -283,6 +283,52 @@ export function readMachineHours({ repo }) {
   return { hours: Array.from({ length: HOURS }, (_, index) => index), series };
 }
 
+/**
+ * 今日各来源（机器）每小时：读 machines/<机器>.json 里 date 等于 day 的那一天，
+ * 把它当天的 slots（半小时，0..47）按 ⌊slot ÷ 2⌋ 归到 0..23 点，一台机器一条线。
+ * 口径与面板「今日 24 小时」一致，所以各条线逐小时相加恒等于今日每小时总量；
+ * 只取今天那一行，昨天的量不会掺进来。只读不写；一份机器文件坏了只少那一条线。
+ *
+ * @returns {{ day: string, hours: number[], series: Array<{ machine: string, tokens: number[], cost: number[] }> }}
+ *   数组与 hours 一一对齐（24 个点），今天没记过的小时是 0；series 按今日 token 合计降序。
+ */
+export function readMachineTodayHours({ repo, day }) {
+  const HOURS = 24;
+  const key = typeof day === 'string' ? day : '';
+  const series = [];
+  const machinesDir = join(repo, 'machines');
+  const sumOf = (list) => list.reduce((acc, value) => acc + value, 0);
+  if (key !== '' && existsSync(machinesDir)) {
+    for (const name of readdirSync(machinesDir).sort()) {
+      if (!name.endsWith('.json')) continue;
+      const file = readCachedJson(join(machinesDir, name));
+      if (file === null) continue;
+      const today = (Array.isArray(file.days) ? file.days : []).find((row) => row?.date === key);
+      if (today === void 0) continue;
+      const tokens = new Array(HOURS).fill(0);
+      const cost = new Array(HOURS).fill(0);
+      for (const slot of Array.isArray(today.slots) ? today.slots : []) {
+        const hour = Math.floor((Number(slot?.slot) || 0) / 2);
+        if (!(hour >= 0 && hour < HOURS)) continue;
+        tokens[hour] += Number(slot?.total) || 0;
+        cost[hour] += Number(slot?.cost) || 0;
+      }
+      // 今天一点量都没有的来源不上图：一条贴地的 0 线只把图例挤满、把纵轴拉扁。
+      if (sumOf(tokens) === 0 && sumOf(cost) === 0) continue;
+      series.push({
+        machine: typeof file.machine === 'string' && file.machine !== '' ? file.machine : name.replace(/\.json$/, ''),
+        tokens,
+        cost: cost.map(money)
+      });
+    }
+  }
+  series.sort((left, right) =>
+    sumOf(right.tokens) - sumOf(left.tokens) ||
+    sumOf(right.cost) - sumOf(left.cost) ||
+    (left.machine < right.machine ? -1 : 1));
+  return { day: key, hours: Array.from({ length: HOURS }, (_, index) => index), series };
+}
+
 export function machineBody({ ledger, tz, machine }) {
   const dates = [...new Set([...ledger.tokens.days.keys(), ...ledger.cost.days.keys()])].sort();
   const days = dates.map((date) => {
