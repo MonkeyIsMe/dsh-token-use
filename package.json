@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-token-stats",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "private": true,
   "description": "Token usage charts (per day, per hour) plus an all-time per-model overview, from local session logs.",
   "type": "module",

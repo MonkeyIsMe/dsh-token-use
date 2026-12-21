@@ -457,6 +457,11 @@ export function apply(ctx) {
   const read = new Set();
   /** sessionId -> first sequence number observed on the live feed. */
   const liveFloor = new Map();
+  /** sessionId -> { search, title }: billable auxiliary model calls — the deepseek
+   *  web_search turns and the title-generation turns — whose response usage is never
+   *  recorded in the session log. The official API bills them per token; the local
+   *  ledgers cannot. Counted per request event so the panel can disclose the gap. */
+  const auxCalls = new Map();
   /** All-time per-model ledger, rebuilt from the whole corpus on every Host start. */
   const allModels = new Map();
   /** All-time per-day ledger, for the single-day max/min stat cards. */
@@ -513,8 +518,16 @@ export function apply(ctx) {
     return { start, days };
   }
 
-  /** Add one event's usage to its session's bucket, keeping only `start` onwards. */
+  /** Add one event's usage to its session's bucket, keeping only `start` onwards.
+   *  Auxiliary request events carry no usage; they are counted, never folded. */
   function fold(sessionId, event, rows) {
+    if (event !== null && typeof event === 'object' && (event.type === 'web/deepseek-search-llm-request' || event.type === 'session/title-llm-request')) {
+      const entry = auxCalls.get(sessionId) ?? { search: 0, title: 0 };
+      if (event.type === 'web/deepseek-search-llm-request') entry.search += 1;
+      else entry.title += 1;
+      auxCalls.set(sessionId, entry);
+      return;
+    }
     // compaction/summary is a billed side-call that carries its own model + usage; fold it like a message.
     if (event === null || typeof event !== 'object' || (event.type !== 'assistant/message' && event.type !== 'compaction/summary')) return;
     const data = event.data;
@@ -755,6 +768,7 @@ export function apply(ctx) {
           const entry = digestEntries.get(id);
           if (reusable(entry, live, fingerprint)) {
             for (const row of entry.rows) foldUsage(id, row[0], row[1], row[2], row[3], row[4], row[5], row[6]);
+            if (entry.aux.search > 0 || entry.aux.title > 0) auxCalls.set(id, { search: entry.aux.search, title: entry.aux.title });
             read.add(id);
             restored += 1;
             continue;
@@ -778,7 +792,7 @@ export function apply(ctx) {
             // Nothing to compare against next start, so this log is decoded again then.
             digestEntries.delete(id);
           } else {
-            digestEntries.set(id, { size: fingerprint.size, mtimeMs: fingerprint.mtimeMs, live: live || liveTouched.has(id), rows });
+            digestEntries.set(id, { size: fingerprint.size, mtimeMs: fingerprint.mtimeMs, live: live || liveTouched.has(id), rows, aux: auxCalls.get(id) ?? { search: 0, title: 0 } });
           }
           digestDirty = true;
           read.add(id);
@@ -842,7 +856,7 @@ export function apply(ctx) {
       if (entry !== undefined) entry.live = true;
     }
     if (corpusIds !== null) {
-      for (const id of [...digestEntries.keys()]) if (!corpusIds.has(id)) digestEntries.delete(id);
+      for (const id of [...digestEntries.keys()]) if (!corpusIds.has(id)) { digestEntries.delete(id); auxCalls.delete(id); }
     }
     try {
       saveDigest(DSH_ROOT, digestEntries);
@@ -985,6 +999,12 @@ export function apply(ctx) {
     const allTimeDays = [...state.allDays.entries()]
       .map(([key, counts]) => ({ key, dow: new Date(`${key}T00:00:00`).getDay(), ...counts }))
       .sort((left, right) => (left.key < right.key ? -1 : 1));
+    const aux = { search: 0, title: 0, sessions: 0 };
+    for (const entry of auxCalls.values()) {
+      aux.search += entry.search;
+      aux.title += entry.title;
+      if (entry.search + entry.title > 0) aux.sessions += 1;
+    }
     return {
       days: rows,
       allTimeDays,
@@ -1003,6 +1023,7 @@ export function apply(ctx) {
       restored,
       queued: queue.length,
       unreadable,
+      auxCalls: aux,
       problem: problem ?? null,
       scanning: queue.length > 0 || reading,
       updatedAt: Date.now(),

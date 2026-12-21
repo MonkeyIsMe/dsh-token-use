@@ -16,8 +16,9 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-/** Digest layout version; a mismatch discards the whole file and rescans. */
-export const DIGEST_VERSION = 1;
+/** Digest layout version; a mismatch discards the whole file and rescans.
+ *  v2 adds the per-session auxiliary-call counts ({ search, title }). */
+export const DIGEST_VERSION = 2;
 
 /** Refuse to parse a digest larger than this (a corrupt or foreign file, not our rows). */
 const MAX_DIGEST_BYTES = 64 * 1024 * 1024;
@@ -45,6 +46,17 @@ function rowOf(value) {
 }
 
 /** One validated cache entry, or null when the stored shape is unusable. */
+function auxOf(value) {
+  // Absent (or null) is a valid "no auxiliary calls" state; anything else must be a
+  // pair of non-negative integers or the whole entry is dropped and its log rescanned.
+  if (value === undefined || value === null) return { search: 0, title: 0 };
+  if (typeof value !== 'object') return null;
+  const search = Number.isInteger(value.search) && value.search >= 0 ? value.search : null;
+  const title = Number.isInteger(value.title) && value.title >= 0 ? value.title : null;
+  if (search === null || title === null) return null;
+  return { search, title };
+}
+
 function entryOf(value) {
   if (value === null || typeof value !== 'object') return null;
   const rows = Array.isArray(value.rows) ? value.rows.map(rowOf) : null;
@@ -53,7 +65,9 @@ function entryOf(value) {
   const size = typeof value.size === 'number' && Number.isFinite(value.size) ? value.size : null;
   const mtimeMs = typeof value.mtimeMs === 'number' && Number.isFinite(value.mtimeMs) ? value.mtimeMs : null;
   if ((size === null) !== (mtimeMs === null)) return null;
-  return { size, mtimeMs, live: value.live === true, rows };
+  const aux = auxOf(value.aux);
+  if (aux === null) return null;
+  return { size, mtimeMs, live: value.live === true, rows, aux };
 }
 
 /**
@@ -98,7 +112,7 @@ export function saveDigest(root, entries) {
   const file = digestPath(root);
   const sessions = {};
   for (const [id, entry] of entries) {
-    sessions[id] = { size: entry.size, mtimeMs: entry.mtimeMs, live: entry.live === true, rows: entry.rows };
+    sessions[id] = { size: entry.size, mtimeMs: entry.mtimeMs, live: entry.live === true, rows: entry.rows, aux: entry.aux };
   }
   const text = JSON.stringify({ v: DIGEST_VERSION, savedAt: Date.now(), sessions });
   mkdirSync(dirname(file), { recursive: true });
