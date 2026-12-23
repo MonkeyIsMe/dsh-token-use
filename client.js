@@ -91,6 +91,10 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-sync-error{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}',
 			/* ---- KPI 摘要条：一条横向轨道，竖线分隔，而不是五个并列的方盒子 ---- */
 			'.dtu-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:0;border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);overflow:hidden}',
+			/* auto-fit 在宽屏下有引擎差异：部分 Chromium 版本把全部余量塞进最后一列
+			   （前 4 格停在 168px、第 5 格吃掉整行）。放得下 5 列（≥840px=5×168px）
+			   时显式五等分；更窄仍按 auto-fit 换行，行为不变 */
+			'@container dtu (min-width:840px){.dtu-stats{grid-template-columns:repeat(5,minmax(0,1fr))}}',
 			'.dtu-stat{padding:10px 14px;display:flex;flex-direction:column;gap:1px;min-width:0;border-inline-start:.5px solid var(--dsw-alias-border-l1)}',
 			'.dtu-stat:first-child{border-inline-start:0}',
 			'.dtu-stat-label{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}',
