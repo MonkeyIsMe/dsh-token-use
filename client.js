@@ -258,7 +258,6 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'card.alltime': '总览（全部时间）',
 			'card.alltime.note': '自 {since} 起 · {sessions} 个会话 · 累计 {total} tokens',
 			'card.alltime.note.cost': '自 {since} 起 · {sessions} 个会话 · 累计 {total}',
-			'aux.note': '另有 {search} 次联网搜索、{title} 次标题生成的模型调用（{sessions} 个会话）：官方按 token 计费，本地日志未记录其用量，未计入以上数字',
 			'table.alltime.caption': '全部时间按模型明细',
 			'row.total': '合计',
 			'empty.alltime': '还没有任何模型用量记录。',
@@ -417,7 +416,6 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'avg.week.label': '7-day avg',
 			'card.alltime.note': 'since {since} · {sessions} sessions · {total} tokens in total',
 			'card.alltime.note.cost': 'since {since} · {sessions} sessions · {total} in total',
-			'aux.note': '{search} web-search and {title} title-generation model calls ({sessions} sessions) are billed per token by the official API; their usage is not recorded in local logs, so it is excluded from the numbers above',
 			'table.alltime.caption': 'Per-model breakdown (all time)',
 			'row.total': 'Total',
 			'empty.alltime': 'No model usage recorded yet.',
@@ -1362,11 +1360,6 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const week = bucketOf(data.week);
 			const allTime = bucketOf(data.allTime);
 			const allTimeModels = Array.isArray(data.allTimeByModel) ? data.allTimeByModel : [];
-			// 联网搜索 / 标题生成调用：官方按 token 计费，但本地日志只有请求没有用量，
-			// 面板只能披露次数、无法计入金额；仓库总账的 data 没有该字段，自然不显示。
-			const auxSearch = Number(data.auxCalls?.search) || 0;
-			const auxTitle = Number(data.auxCalls?.title) || 0;
-			const auxSessions = Number(data.auxCalls?.sessions) || 0;
 			// Hit rate is a token ratio: in cost mode `data` carries CNY amounts while
 			// state.data still holds the token rows, so the rate always reads the token ledger.
 			const tokenRowsOf = (key) => new Map((state.data !== null && Array.isArray(state.data[key]) ? state.data[key] : []).map((row) => [row.model, row]));
@@ -1617,10 +1610,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 						detail: allTime.cache > 0
 							? t('detail.inOutCache', { input: fmt(allTime.input / daysCovered), cache: fmt(allTime.cache / daysCovered), output: fmt(allTime.output / daysCovered) })
 							: t('detail.inOut', { input: fmt(allTime.input / daysCovered), output: fmt(allTime.output / daysCovered) })
-					}),
-					(auxSearch + auxTitle > 0)
-						? h('div', { key: 'aux', className: 'dtu-note', style: { gridColumn: '1/-1', padding: '4px 14px 8px' } }, t('aux.note', { search: auxSearch, title: auxTitle, sessions: auxSessions }))
-						: null
+					})
 				]),
 				h('div', { key: 'hour', className: 'dtu-card dtu-area-today' }, [
 					h('div', { key: 'head', className: 'dtu-card-head' }, [
