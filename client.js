@@ -169,6 +169,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-matrix tfoot .dtu-pct::before{content:" "}',
 			'.dtu-mh{max-width:132px;font-weight:400}',
 			'.dtu-matrix th.dtu-mh{white-space:normal;overflow:hidden;text-overflow:ellipsis;line-height:18px;overflow-wrap:anywhere;word-break:normal}',
+			/* 转置矩阵（行=模型）不撑满整卡，列宽按内容收紧，日期之间不留大空隙 */
+			'.dtu-matrix-t{width:auto}',
 			'.dtu-matrix{table-layout:fixed}.dtu-matrix td,.dtu-matrix th{white-space:nowrap;padding:5px 6px;line-height:21px;overflow:hidden;text-overflow:ellipsis}.dtu-matrix th:first-child,.dtu-matrix td:first-child{width:80px}.dtu-matrix th:last-child,.dtu-matrix td:last-child{width:112px}',
 			'.dtu-scrollx{overflow-x:auto;min-width:0}',
 			
@@ -1085,7 +1087,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			// 转置布局：行 = 模型、列 = 时段/日期（每日 × 模型表用），合计逻辑与常规模板互为镜像
 			if (props.transposed === true) {
 				const slotMaps = slots.map((slot) => new Map(slot.models.map((entry) => [entry.model, entry])));
-				return h('table', { className: 'dtu-table dtu-matrix' }, [
+				return h('table', { className: 'dtu-table dtu-matrix dtu-matrix-t' }, [
 					h('caption', { key: 'caption', className: 'dtu-caption' }, props.caption),
 					h('thead', { key: 'head' }, h('tr', null, [
 						h('th', { key: 'label', scope: 'col' }, firstColHeader),
