@@ -1078,7 +1078,48 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			const renderLabel = typeof props.renderLabel === 'function' ? props.renderLabel : (slot) => `${pad2(slot.hour)}:00`;
 			const keyOf = typeof props.keyOf === 'function' ? props.keyOf : (slot) => String(slot.hour);
 			const firstColHeader = props.firstColHeader !== void 0 ? props.firstColHeader : t('col.hour');
-			if (slots.length === 0) return h('div', { className: 'dtu-note' }, props.emptyText);
+			const modelTotals = new Map();
+			for (const slot of slots) {
+				for (const entry of slot.models) modelTotals.set(entry.model, (modelTotals.get(entry.model) ?? 0) + entry.total);
+			}
+			// 转置布局：行 = 模型、列 = 时段/日期（每日 × 模型表用），合计逻辑与常规模板互为镜像
+			if (props.transposed === true) {
+				const slotMaps = slots.map((slot) => new Map(slot.models.map((entry) => [entry.model, entry])));
+				return h('table', { className: 'dtu-table dtu-matrix' }, [
+					h('caption', { key: 'caption', className: 'dtu-caption' }, props.caption),
+					h('thead', { key: 'head' }, h('tr', null, [
+						h('th', { key: 'label', scope: 'col' }, firstColHeader),
+						...slots.map((slot, index) => h('th', { key: `s-${keyOf(slot, index)}`, scope: 'col' }, renderLabel(slot, index))),
+						h('th', { key: 'total', scope: 'col' }, t('col.total'))
+				])),
+					h('tbody', { key: 'body' }, models.map((model) =>
+						h('tr', { key: `r-${model}` }, [
+							h('td', { key: 'label', className: 'dtu-mh', title: model }, model),
+							...slots.map((slot, index) => {
+								const entry = slotMaps[index].get(model);
+								return h('td', { key: `c-${keyOf(slot, index)}`, className: 'dtu-num' }, entry === void 0 ? '—' : fmt(entry.total));
+							}),
+							h('td', { key: 'total', className: 'dtu-num dtu-strong' }, [
+								fmt(modelTotals.get(model) ?? 0),
+								grand > 0 ? h('span', { key: 'pct', className: 'dtu-pct' }, `${(((modelTotals.get(model) ?? 0) / grand) * 100).toFixed(1)}%`) : null
+							])
+						])
+				)),
+					h('tfoot', { key: 'foot' }, h('tr', null, [
+						h('td', { key: 'label' }, t('row.total')),
+						...slots.map((slot, index) =>
+							h('td', { key: `s-${keyOf(slot, index)}`, className: 'dtu-num dtu-sum' }, [
+								fmt(slot.total),
+								grand > 0 ? h('span', { key: 'pct', className: 'dtu-pct' }, `${((slot.total / grand) * 100).toFixed(1)}%`) : null
+							])
+						),
+						h('td', { key: 'grand', className: 'dtu-num dtu-strong' }, [
+							fmt(grand),
+							grand > 0 ? h('span', { key: 'pct', className: 'dtu-pct' }, '100%') : null
+						])
+				]))
+				]);
+			}
 			return h('table', { className: 'dtu-table dtu-matrix' }, [
 				h('caption', { key: 'caption', className: 'dtu-caption' }, props.caption),
 				h('thead', { key: 'head' }, h('tr', null, [
@@ -1105,12 +1146,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					return h('tr', null, [
 						h('td', { key: 'label' }, t('row.total')),
 						...models.map((model) => {
-							let total = 0;
-							for (const slot of slots) {
-								for (const entry of slot.models) {
-									if (entry.model === model) total += entry.total;
-								}
-							}
+							const total = modelTotals.get(model) ?? 0;
 							return h('td', { key: `s-${model}`, className: 'dtu-num dtu-sum' }, [
 								fmt(total),
 								grand > 0 ? h('span', { key: 'pct', className: 'dtu-pct' }, `${((total / grand) * 100).toFixed(1)}%`) : null
@@ -1699,7 +1735,8 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								caption: t('card.day.matrix'),
 								slots: dayMatrixSlots,
 								models: dayModelColumns,
-								firstColHeader: t('col.date'),
+								transposed: true,
+								firstColHeader: t('col.model'),
 								renderLabel: (row, index) => `${dayKeys[index].slice(5)} ${t(WEEKDAYS[Array.isArray(data.days) ? Number(data.days[index].dow) || 0 : 0])}`,
 								keyOf: (row, index) => dayKeys[index],
 								emptyText: t('empty.day'),
