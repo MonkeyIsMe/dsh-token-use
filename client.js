@@ -177,7 +177,11 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-matrix-t{width:100%}',
 			'.dtu-hl{display:block}',
 			'.dtu-matrix-t thead th:first-child{width:auto}',
-			'.dtu-matrix-t thead th:not(:first-child):not(:last-child){width:76px}',
+			/* 日期列 70px 含内边距（border-box），表头 11px：「12-19 周六」12px 要 ~65px
+			   会被省略号截断，11px ≈58px 放得下；数字仍是 12px，列间空隙 ~20px */
+			/* 选择器必须压过后面同特异度的基础 .dtu-matrix td/th{padding:5px 6px}，否则内边距被盖回 */
+			'.dtu-table.dtu-matrix-t td,.dtu-table.dtu-matrix-t th{padding-left:4px;padding-right:4px;box-sizing:border-box}',
+			'.dtu-matrix-t thead th:not(:first-child):not(:last-child){width:70px;font-size:11px}',
 			'.dtu-matrix-t td.dtu-mh{max-width:none}',
 			'.dtu-matrix{table-layout:fixed}.dtu-matrix td,.dtu-matrix th{white-space:nowrap;padding:5px 6px;line-height:21px;overflow:hidden;text-overflow:ellipsis}.dtu-matrix th:first-child,.dtu-matrix td:first-child{width:80px}.dtu-matrix th:last-child,.dtu-matrix td:last-child{width:112px}',
 			'.dtu-scrollx{overflow-x:auto;min-width:0}',
