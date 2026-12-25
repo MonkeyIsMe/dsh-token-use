@@ -170,10 +170,15 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-mh{max-width:132px;font-weight:400}',
 			'.dtu-matrix th.dtu-mh{white-space:normal;overflow:hidden;text-overflow:ellipsis;line-height:18px;overflow-wrap:anywhere;word-break:normal}',
 			/* 转置矩阵（行=模型）不撑满整卡，列宽按内容收紧，日期之间不留大空隙 */
-			'.dtu-matrix-t{width:auto}',
-			/* 转置矩阵两行表头（日期一行、周几一行）：日期列宽从「12-19 周六」缩到「12-19」 */
+			/* 转置矩阵（行=模型）：日期列固定 76px 收紧列距，整表仍铺满卡片；
+			   模型列放开基础规则钉死的 80px，吃掉其余宽度（模型名不再截断），
+			   合计列沿用基础的 112px。table-layout:fixed 保证列宽确定，
+			   不靠 auto-fit 那种引擎间有差异的分配 */
+			'.dtu-matrix-t{width:100%}',
 			'.dtu-hl{display:block}',
-			'.dtu-matrix-t thead th:not(:first-child){text-align:center;white-space:normal;line-height:15px}',
+			'.dtu-matrix-t thead th:first-child{width:auto}',
+			'.dtu-matrix-t thead th:not(:first-child):not(:last-child){width:76px}',
+			'.dtu-matrix-t td.dtu-mh{max-width:none}',
 			'.dtu-matrix{table-layout:fixed}.dtu-matrix td,.dtu-matrix th{white-space:nowrap;padding:5px 6px;line-height:21px;overflow:hidden;text-overflow:ellipsis}.dtu-matrix th:first-child,.dtu-matrix td:first-child{width:80px}.dtu-matrix th:last-child,.dtu-matrix td:last-child{width:112px}',
 			'.dtu-scrollx{overflow-x:auto;min-width:0}',
 			
@@ -1094,12 +1099,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 					h('caption', { key: 'caption', className: 'dtu-caption' }, props.caption),
 					h('thead', { key: 'head' }, h('tr', null, [
 						h('th', { key: 'label', scope: 'col' }, firstColHeader),
-						...slots.map((slot, index) => {
-						const parts = typeof props.headerParts === 'function' ? props.headerParts(slot, index) : null;
-						return h('th', { key: `s-${keyOf(slot, index)}`, scope: 'col' }, parts
-							? parts.map((part, i) => h('span', { key: i, className: 'dtu-hl' }, part))
-							: renderLabel(slot, index));
-					}),
+						...slots.map((slot, index) => h('th', { key: `s-${keyOf(slot, index)}`, scope: 'col' }, renderLabel(slot, index))),
 						h('th', { key: 'total', scope: 'col' }, t('col.total'))
 				])),
 					h('tbody', { key: 'body' }, models.map((model) =>
@@ -1747,7 +1747,7 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 								models: dayModelColumns,
 								transposed: true,
 								firstColHeader: t('col.model'),
-								headerParts: (row, index) => [dayKeys[index].slice(5), t(WEEKDAYS[Array.isArray(data.days) ? Number(data.days[index].dow) || 0 : 0])],
+								renderLabel: (row, index) => `${dayKeys[index].slice(5)} ${t(WEEKDAYS[Array.isArray(data.days) ? Number(data.days[index].dow) || 0 : 0])}`,
 								keyOf: (row, index) => dayKeys[index],
 								emptyText: t('empty.day'),
 								t: t
