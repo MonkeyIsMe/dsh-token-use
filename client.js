@@ -169,14 +169,13 @@ const MODEL_COLORS = ['#e8a33d', '#5aa9e6', '#7ed492', '#d4789c', '#b48ce0', '#e
 			'.dtu-matrix tfoot .dtu-pct::before{content:" "}',
 			'.dtu-mh{max-width:132px;font-weight:400}',
 			'.dtu-matrix th.dtu-mh{white-space:normal;overflow:hidden;text-overflow:ellipsis;line-height:18px;overflow-wrap:anywhere;word-break:normal}',
-			/* 转置矩阵（行=模型）不撑满整卡，列宽按内容收紧，日期之间不留大空隙 */
-			/* 转置矩阵（行=模型）：日期列固定 76px 收紧列距，整表仍铺满卡片；
-			   模型列放开基础规则钉死的 80px，吃掉其余宽度（模型名不再截断），
-			   合计列沿用基础的 112px。table-layout:fixed 保证列宽确定，
-			   不靠 auto-fit 那种引擎间有差异的分配 */
-			'.dtu-matrix-t{width:100%}',
+			/* 转置矩阵（行=模型）：整表仍铺满卡片，但模型列不再吃掉余宽——
+			   用 auto 布局 + 首列 width:1%（列宽下限是 min-content，文字 nowrap
+			   所以正好是最长模型名的宽度），模型名完整显示又不和日期隔开；
+			   多出来的宽度由日期列均摊（70px 是下限，会自动长到铺满）。 */
+			'.dtu-table.dtu-matrix-t{width:100%;table-layout:auto}',
 			'.dtu-hl{display:block}',
-			'.dtu-matrix-t thead th:first-child{width:auto}',
+			'.dtu-matrix-t thead th:first-child{width:1%}',
 			/* 日期列 70px 含内边距（border-box），表头 11px：「12-19 周六」12px 要 ~65px
 			   会被省略号截断，11px ≈58px 放得下；数字仍是 12px，列间空隙 ~20px */
 			/* 选择器必须压过后面同特异度的基础 .dtu-matrix td/th{padding:5px 6px}，否则内边距被盖回 */
